@@ -2029,19 +2029,19 @@ export function apiDocsPage(user: User | null = null): string {
       is attached to: how it was found and by whom, the construction or family it comes from, what
       is known about its exact rank, and references. Any logged-in user can edit it, so add to what
       others have written rather than replacing it; the history records who wrote what.</p>
-      <p>It is <strong>not</strong> the place for anything that is not about that curve. In particular:</p>
+      <p>It is <strong>not</strong> the place for anything outside this scope. In particular:</p>
       <ul>
-        <li>Contact details such as an email address, and descriptions of your own other work, go
-        in the About section of <a href="/profile">your profile</a>. Your name on every edit and
-        submission links there.</li>
-        <li>Do not describe a result as verified or endorsed by ICARM or by this site. A
-        &ldquo;Verified&rdquo; response to a submission means only that the automated checker
-        found the points to lie on the curve and to be independent.</li>
+        <li>Avoid including contact details such as an email address, and
+        descriptions of your own other work. These can go
+        in the About section of <a href="/profile">your profile</a>.</li>
+        <li>Avoid adding information that is already included on a curve's page, such
+        as the torsion subgroup, the disciminant, and the regulator. There is no
+        need to mention that the witness points are verified to be independent.</li>
         <li>Do not say that a curve's points or rank were changed unless the curve page shows
         the change.</li>
       </ul>
-      <p>Commentary outside this scope may be removed, and an account that keeps adding it may be
-      suspended.</p>
+      <p>Commentary not following these guidelines may be removed, and repeated violations may
+      lead to account suspension.</p>
       <p>Commentary is plain text (HTML is shown literally), except that <code>curve#123</code>
       or <code>curve #123</code> is displayed as a link to curve 123.</p>
       <pre><code>${escapeHtml(commentReq)}</code></pre>
