@@ -22,7 +22,8 @@ export const COMMENT_MAX = 4000
 
 // Columns every curve list reads: the landing and progress plots need the id,
 // rank, metrics, torsion and c-invariants (for the families; PlotCurve); the
-// /curves table and a profile's curve list also need the equation (TableCurve).
+// /curves table and a profile's curve list also need the equation (TableCurve),
+// and the profile's list is picked out by submitter (SnapshotCurve).
 const PLOT_COLUMNS = 'id, rank_lower_bound, naive_height, faltings_height, conductor, discriminant, torsion, c4, c6'
 
 // The rivals' columns the gate and the record badges judge by.
@@ -37,13 +38,16 @@ function withFamilies<T extends { c4: string; c6: string }>(rows: T[]): (T & { f
 function familiesOf(c: { c4?: string; c6?: string }): string[] {
   return c.c4 != null && c.c6 != null ? curveFamilies(c.c4, c.c6) : []
 }
-const TABLE_COLUMNS = `${PLOT_COLUMNS}, ainvs`
+const SNAPSHOT_COLUMNS = `${PLOT_COLUMNS}, ainvs, submitter_user_id`
+interface SnapshotCurve extends TableCurve {
+  submitter_user_id: number | null
+}
 
 // --- Curves snapshot ---
 //
 // Every page that plots, lists or badges curves needs (nearly) the whole
 // `curves` table, and D1 bills each of those full scans per row. So the
-// TABLE_COLUMNS of every curve are kept as one JSON value in KV and read from
+// SNAPSHOT_COLUMNS of every curve are kept as one JSON value in KV and read from
 // there instead; a write rebuilds it (refreshCurves). Staleness is bounded: a
 // rebuilt snapshot reaches other locations within KV's ~60s edge cache, plus
 // SNAPSHOT_MEMO_MS in an isolate that already holds the old one. The entry gate
@@ -52,19 +56,23 @@ const TABLE_COLUMNS = `${PLOT_COLUMNS}, ainvs`
 // Edits made outside the app (scripts/backfill-*.mjs, `wrangler d1 execute`)
 // do not rebuild it: it expires after SNAPSHOT_TTL_S, or delete the key (and
 // the database.json one below) to pick them up at once:
-//   wrangler kv key delete --binding CACHE --remote curves-snapshot
-const SNAPSHOT_KEY = 'curves-snapshot'
+//   wrangler kv key delete --binding CACHE --remote curves-snapshot-v2
+//
+// The key names the columns' version: change it whenever SNAPSHOT_COLUMNS
+// does, so that a snapshot stored by the previous code, without the new
+// column, is a miss rather than read as current. (v2 added submitter_user_id.)
+const SNAPSHOT_KEY = 'curves-snapshot-v2'
 const SNAPSHOT_TTL_S = 3600
 const SNAPSHOT_MEMO_MS = 10_000
 
 // The parsed snapshot this isolate last read or wrote, reused for
 // SNAPSHOT_MEMO_MS. Callers must not mutate it.
-let memo: { at: number; curves: TableCurve[] } | null = null
+let memo: { at: number; curves: SnapshotCurve[] } | null = null
 
 // Every curve, in id order, from the snapshot (rebuilt from D1 if absent).
-async function allCurves(env: Bindings): Promise<TableCurve[]> {
+async function allCurves(env: Bindings): Promise<SnapshotCurve[]> {
   if (memo && Date.now() - memo.at < SNAPSHOT_MEMO_MS) return memo.curves
-  const cached = await env.CACHE.get<TableCurve[]>(SNAPSHOT_KEY, 'json')
+  const cached = await env.CACHE.get<SnapshotCurve[]>(SNAPSHOT_KEY, 'json')
   if (cached) {
     memo = { at: Date.now(), curves: cached }
     return cached
@@ -73,9 +81,9 @@ async function allCurves(env: Bindings): Promise<TableCurve[]> {
 }
 
 // Rebuild the snapshot from D1 (one full scan). Called after every write that
-// changes a TABLE_COLUMNS value, and on a snapshot miss.
-async function refreshCurves(env: Bindings): Promise<TableCurve[]> {
-  const { results } = await env.DB.prepare(`SELECT ${TABLE_COLUMNS} FROM curves ORDER BY id ASC`).all<TableCurve>()
+// changes a SNAPSHOT_COLUMNS value, and on a snapshot miss.
+async function refreshCurves(env: Bindings): Promise<SnapshotCurve[]> {
+  const { results } = await env.DB.prepare(`SELECT ${SNAPSHOT_COLUMNS} FROM curves ORDER BY id ASC`).all<SnapshotCurve>()
   await env.CACHE.put(SNAPSHOT_KEY, JSON.stringify(results), { expirationTtl: SNAPSHOT_TTL_S })
   memo = { at: Date.now(), curves: results }
   await invalidateDatabaseJson(env)
@@ -134,15 +142,12 @@ export async function tableCurves(env: Bindings): Promise<TableCurve[]> {
 // Curves attributed to this user as original submitter (a later rank
 // improvement by someone else does not reassign credit). Highest rank first,
 // then smallest naive height — the same "best curve" ordering the database
-// download uses.
-export function userCurves(env: Bindings, userId: number): Promise<TableCurve[]> {
-  return env.DB.prepare(
-    `SELECT ${TABLE_COLUMNS} FROM curves WHERE submitter_user_id = ?
-       ORDER BY rank_lower_bound DESC, naive_height ASC`,
-  )
-    .bind(userId)
-    .all<TableCurve>()
-    .then((r) => r.results)
+// download uses. From the snapshot, like every other curve list, so a new
+// submission can take a minute to appear on a profile (see above).
+export async function userCurves(env: Bindings, userId: number): Promise<TableCurve[]> {
+  return (await allCurves(env))
+    .filter((c) => c.submitter_user_id === userId)
+    .sort((a, b) => b.rank_lower_bound - a.rank_lower_bound || a.naive_height - b.naive_height || a.id - b.id)
 }
 
 export interface CommentView {
