@@ -990,6 +990,14 @@ a.record-badge:hover {
 
 .comment-edit summary:hover { color: var(--accent); }
 
+.comment-guide {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin: 0.5rem 0 0;
+}
+
+.comment-guide a { color: var(--accent); }
+
 .comment-edit textarea {
   width: 100%;
   margin: 0.5rem 0;

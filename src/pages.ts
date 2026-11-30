@@ -749,7 +749,7 @@ export function landingPage(
             <input type="text" name="primes" ${user ? '' : 'disabled'} />
           </label>
           <label class="field">
-            <span>commentary <span class="muted">&mdash; optional; how the curve was found, references, etc. Plain text; <code>curve#123</code> or <code>curve #123</code> links to curve 123.</span></span>
+            <span>commentary <span class="muted">&mdash; optional; about this curve: how it was found, references, etc. (<a href="/api#commentary">what belongs here</a>). Plain text; <code>curve#123</code> or <code>curve #123</code> links to curve 123.</span></span>
             <textarea name="commentary" rows="3" ${user ? '' : 'disabled'}></textarea>
           </label>
           <div class="submit-row">${
@@ -1359,6 +1359,7 @@ function commentSection(curveId: number, comment: CommentView | null, user: User
     ? `<details class="comment-edit">
           <summary>edit</summary>
           <form method="post" action="/curve/${curveId}/commentary">
+            <p class="comment-guide">Commentary is a shared note about this curve: how it was found and by whom, its construction, what is known about its rank, and references. Add to what others have written rather than replacing it. Contact details and descriptions of your other work belong in the About section of <a href="/profile">your profile</a>, which every edit you make links to. <a href="/api#commentary">Full guidance</a>.</p>
             <textarea name="content" rows="6" maxlength="${COMMENT_MAX}">${escapeHtml(comment?.content ?? '')}</textarea>
             <div><button type="submit">save</button> <span class="muted">plain text; <code>curve#123</code> or <code>curve #123</code> links to curve 123; submit empty to clear</span></div>
           </form>
@@ -2021,9 +2022,25 @@ export function apiDocsPage(user: User | null = null): string {
       <p>A single curve as JSON &mdash; the same shape as one entry of the
       <code>database.json</code> <code>curves</code> array. No auth required.</p>
 
-      <h3>POST <code>/curve/:id/commentary</code></h3>
+      <h3 id="commentary">POST <code>/curve/:id/commentary</code></h3>
       <p>Edit a curve's commentary. Form-encoded <code>content</code>; an empty value clears it. Each
       edit is kept in the curve's commentary history.</p>
+      <p><strong>What belongs in commentary.</strong> Commentary is a shared note about the curve it
+      is attached to: how it was found and by whom, the construction or family it comes from, what
+      is known about its exact rank, and references. Any logged-in user can edit it, so add to what
+      others have written rather than replacing it; the history records who wrote what.</p>
+      <p>It is not the place for anything that is not about that curve. In particular:</p>
+      <ul>
+        <li>Contact details such as an email address, and descriptions of your own other work, go
+        in the About section of <a href="/profile">your profile</a>. Your name on every edit and
+        submission links there.</li>
+        <li>Do not describe a result as verified or endorsed by ICARM or by this site. A
+        &ldquo;Verified&rdquo; response to a submission means only that the automated checker
+        found the points to lie on the curve and to be independent.</li>
+        <li>Do not say that a curve's points or rank were changed unless the curve page shows
+        the change.</li>
+      </ul>
+      <p>Commentary outside this scope may be removed.</p>
       <p>Commentary is plain text (HTML is shown literally), except that <code>curve#123</code>
       or <code>curve #123</code> is displayed as a link to curve 123.</p>
       <pre><code>${escapeHtml(commentReq)}</code></pre>
