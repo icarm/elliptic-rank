@@ -2035,7 +2035,7 @@ export function apiDocsPage(user: User | null = null): string {
         descriptions of your own other work. These can go
         in the About section of <a href="/profile">your profile</a>.</li>
         <li>Avoid adding information that is already included on a curve's page, such
-        as the torsion subgroup, the disciminant, and the regulator. There is no
+        as the torsion subgroup, the discriminant, and the regulator. There is no
         need to mention that the witness points are verified to be independent.</li>
         <li>Do not say that a curve's points or rank were changed unless the curve page shows
         the change.</li>
