@@ -2029,7 +2029,7 @@ export function apiDocsPage(user: User | null = null): string {
       is attached to: how it was found and by whom, the construction or family it comes from, what
       is known about its exact rank, and references. Any logged-in user can edit it, so add to what
       others have written rather than replacing it; the history records who wrote what.</p>
-      <p>It is not the place for anything that is not about that curve. In particular:</p>
+      <p>It is <strong>not</strong> the place for anything that is not about that curve. In particular:</p>
       <ul>
         <li>Contact details such as an email address, and descriptions of your own other work, go
         in the About section of <a href="/profile">your profile</a>. Your name on every edit and
