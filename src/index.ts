@@ -11,6 +11,7 @@ import {
   submitResultPage,
   apiDocsPage,
   notFoundPage,
+  paginate,
   profilePage,
   curveDetailPage,
   commentHistoryPage,
@@ -80,6 +81,7 @@ app.get('/curves', async (c) => {
     dir: c.req.query('dir'),
     minrank: c.req.query('minrank'),
     rankmode: c.req.query('rankmode'),
+    page: c.req.query('page'),
     subset: c.req.query('subset'),
     torsion: c.req.query('torsion'),
     family: c.req.query('family'),
@@ -582,8 +584,9 @@ app.get('/user/:id', async (c) => {
     .bind(id)
     .first<PublicUser>()
   if (!profile) return c.html(notFoundPage(c.get('user')), 404)
-  const [curves, contributions] = await Promise.all([userCurves(c.env, id), userContributions(c.env, id)])
-  const records = await recordBadgesForCurves(c.env, curves)
+  const [allCurves, contributions] = await Promise.all([userCurves(c.env, id), userContributions(c.env, id)])
+  const curves = paginate(allCurves, c.req.query('page'))
+  const records = await recordBadgesForCurves(c.env, curves.items)
   return c.html(userPage(profile, curves, records, contributions, c.get('user')))
 })
 

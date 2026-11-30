@@ -1196,6 +1196,14 @@ a.record-badge:hover {
 .curves-table a.sort.desc::after { content: " \2193"; }
 
 /* Profile & API tokens */
+/* While curves.js reloads the page for a new filter, the old rows are dimmed
+   and inert, as the landing plot is. */
+.curves-table.is-loading {
+  opacity: 0.35;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+
 .my-curves { margin: 2rem 0; }
 
 .new-token {

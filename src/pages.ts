@@ -771,26 +771,71 @@ export interface TableCurve extends PlotCurve {
   ainvs: string // JSON [a1..a6]
 }
 
-// One leaderboard table row. Carries the numeric sort keys in data attributes so
-// the curve-table page's inline sorter can use them; the (static) profile list
-// shares the same markup and simply ignores them.
+// One row of a curves table: /curves and a profile's curve list share it.
 type MetricRecords = Partial<Record<'conductor' | 'naive' | 'faltings' | 'disc', boolean>>
+
+// How many curves a table shows per page (/curves and a profile's list).
+// Googlebot reads only the first 2 MB of a page, and a row is about 0.7 KB.
+const CURVES_PAGE_SIZE = 100
+
+// One page of a list, for ?page=N (1-based). Anything unparsable is page 1
+// and a page past the end is the last one, so a stale link still shows rows.
+export interface Page<T> {
+  items: T[] // this page's
+  total: number // items in the whole list
+  page: number
+  pages: number // at least 1
+}
+export function paginate<T>(all: T[], rawPage: string | undefined): Page<T> {
+  const pages = Math.max(1, Math.ceil(all.length / CURVES_PAGE_SIZE))
+  const wanted = /^[0-9]+$/.test(rawPage ?? '') ? Number(rawPage) : 1
+  const page = Math.min(Math.max(wanted, 1), pages)
+  return { items: all.slice((page - 1) * CURVES_PAGE_SIZE, page * CURVES_PAGE_SIZE), total: all.length, page, pages }
+}
+
+// "« first · ‹ prev · page 3 of 85 · next › · last »" under a paged table;
+// nothing when there is only one page. `href` is the (HTML-escaped) URL of a
+// page.
+function pagerNav(p: { page: number; pages: number }, href: (page: number) => string): string {
+  if (p.pages <= 1) return ''
+  const link = (label: string, to: number, rel = ''): string =>
+    to !== p.page && to >= 1 && to <= p.pages
+      ? `<a href="${href(to)}"${rel ? ` rel="${rel}"` : ''}>${label}</a>`
+      : `<span class="muted">${label}</span>`
+  return `<nav class="pager" aria-label="pages">${link('&laquo; first', 1)} ${link('&lsaquo; prev', p.page - 1, 'prev')} <span class="muted">page ${p.page} of ${p.pages}</span> ${link('next &rsaquo;', p.page + 1, 'next')} ${link('last &raquo;', p.pages)}</nav>`
+}
+
+// "101–200 of 697 curves", for a paged table.
+function pageRange(p: Page<unknown>): string {
+  if (p.total === 0) return 'no curves'
+  const first = (p.page - 1) * CURVES_PAGE_SIZE + 1
+  return `${first}&ndash;${first + p.items.length - 1} of ${p.total} curve${p.total === 1 ? '' : 's'}`
+}
+
+// Where a row's rank and torsion cells link to: the /curves table restricted
+// to that rank lower bound or torsion subgroup (HTML-escaped URLs). /curves
+// itself keeps its current sort and other filter in them.
+interface RowLinks {
+  rank: (rank: number) => string
+  torsion: (key: string) => string
+}
+const PLAIN_ROW_LINKS: RowLinks = {
+  rank: (rank) => `/curves?minrank=${rank}&amp;rankmode=eq`,
+  torsion: (key) => `/curves?torsion=${key}`,
+}
 
 // `torsionRecords` are the records within the row's own torsion subgroup and
 // `familyRecords` those within each of its families (keyed by family), and
 // `use` says which of those sets to highlight too (a record only there gets
-// ☆): the torsion records, and those of the listed families. On /curves each
-// metric cell carries every flag (data-rec, data-trec, and data-frec listing
-// the families it is a record in) so curves.js can highlight whichever set
-// the subset filter calls for, and `use` picks the set rendered initially; the
-// profile list always uses all of them.
+// ☆): the torsion records, and those of the listed families. /curves uses the
+// set its subset filter selects; the profile list always uses all of them.
 function curveTableRow(
   c: TableCurve,
-  hidden = false,
   records: MetricRecords = {},
   torsionRecords: MetricRecords | null = null,
   familyRecords: Record<string, MetricRecords> | null = null,
   use: { torsion?: boolean; families?: readonly string[] } = {},
+  links: RowLinks = PLAIN_ROW_LINKS,
 ): string {
   const unknown = '<span class="muted">?</span>'
   let ainvs: string[] = []
@@ -806,8 +851,7 @@ function curveTableRow(
   // same rule as the curve page's ★ badge — or, with `use`, among those with
   // the same torsion subgroup or in one of its families) gets a highlight class.
   // As on the curve page, a record only within the subset (not overall) is
-  // marked with a hollow star (class subset-record). curves.js builds the same
-  // classes and titles.
+  // marked with a hollow star (class subset-record).
   const metricTd = (metric: keyof MetricRecords, content: string): string => {
     const overall = !!records[metric]
     const torsion = !!torsionRecords?.[metric]
@@ -827,19 +871,16 @@ function curveTableRow(
         ]
           .filter((t) => t != null)
           .join('; ')
-    const flags =
-      (torsionRecords ? ` data-rec="${overall ? 1 : 0}" data-trec="${torsion ? 1 : 0}"` : '') +
-      (familyRecords ? ` data-frec="${recordFamilies.map((f) => f.key).join(' ')}"` : '')
     const cls = on ? (subsetOnly ? ' record subset-record' : ' record') : ''
-    return `<td class="num${cls}"${flags}${on ? ` title="${title}"` : ''}>${content}</td>`
+    return `<td class="num${cls}"${on ? ` title="${title}"` : ''}>${content}</td>`
   }
   const tKey = c.torsion != null ? torsionKey(c.torsion) : null
   const tHtml = c.torsion != null ? torsionGroupHtml(c.torsion) : null
-  return `<tr${hidden ? ' hidden' : ''} data-id="${c.id}" data-rank="${c.rank_lower_bound}" data-torsion="${tKey ?? ''}" data-families="${families.map((f) => f.key).join(' ')}" data-naive="${c.naive_height}" data-faltings="${c.faltings_height ?? ''}" data-conductor="${logCond ?? ''}" data-disc="${logDisc}">
+  return `<tr>
             <td><a href="/curve/${c.id}">#${c.id}</a></td>
             <td><code>[${ainvs.map((a) => escapeHtml(clip(a, 14))).join(', ')}]</code></td>
-            <td class="num"><a class="rank-link" href="/curves?minrank=${c.rank_lower_bound}&amp;rankmode=eq" title="show only curves with rank lower bound = ${c.rank_lower_bound}">&ge; ${c.rank_lower_bound}</a></td>
-            <td class="torsion">${tKey != null && tHtml != null ? `<a class="torsion-link" href="/curves?torsion=${tKey}" title="show only curves with this torsion subgroup">${tHtml}</a>` : unknown}</td>
+            <td class="num"><a class="rank-link" href="${links.rank(c.rank_lower_bound)}" title="show only curves with rank lower bound = ${c.rank_lower_bound}">&ge; ${c.rank_lower_bound}</a></td>
+            <td class="torsion">${tKey != null && tHtml != null ? `<a class="torsion-link" href="${links.torsion(tKey)}" title="show only curves with this torsion subgroup">${tHtml}</a>` : unknown}</td>
             ${metricTd('conductor', logCond != null ? logCond.toFixed(2) : unknown)}
             ${metricTd('disc', logDisc.toFixed(2))}
             ${metricTd('faltings', c.faltings_height != null ? c.faltings_height.toFixed(2) : unknown)}
@@ -847,16 +888,16 @@ function curveTableRow(
           </tr>`
 }
 
-// Sortable/filterable table of all curves. The server renders the rows already
-// sorted and filtered per the query string, so views are shareable and work
-// without JS: the controls are a real GET form (with an "apply" button shown
-// only when JS is off) and the column headers are links. The inline script
-// takes over both — re-sorting/filtering in place and mirroring the state back
-// into the query string — so with JS nothing round-trips to the server.
+// Sortable/filterable table of all curves, a page (CURVES_PAGE_SIZE rows) at
+// a time. The server sorts, filters and slices per the query string, so every
+// view is a shareable URL and works without JS: the column headers, the rank
+// and torsion cells and the pager are links, and the controls are a GET form.
+// curves.js only submits that form as soon as a control changes (the "apply"
+// button does it when JS is off).
 export function curveTablePage(
   curves: TableCurve[],
   user: User | null = null,
-  query: { sort?: string; dir?: string; minrank?: string; rankmode?: string } & SubsetQuery = {},
+  query: { sort?: string; dir?: string; minrank?: string; rankmode?: string; page?: string } & SubsetQuery = {},
 ): string {
   const KEYS = ['id', 'rank', 'naive', 'faltings', 'conductor', 'disc'] as const
   type SortKey = (typeof KEYS)[number]
@@ -865,8 +906,7 @@ export function curveTablePage(
   const explicitSort = (KEYS as readonly string[]).includes(query.sort ?? '')
   const sortKey: SortKey = explicitSort ? (query.sort as SortKey) : 'rank'
   const sortDir = !explicitSort || query.dir === 'desc' ? -1 : 1
-  // Numeric sort values, matching the rows' data attributes that the inline
-  // script sorts by; null = missing, sorts last in either direction.
+  // Numeric sort values; null = missing, sorts last in either direction.
   const sortVal = (c: TableCurve): number | null => {
     switch (sortKey) {
       case 'id': return c.id
@@ -879,21 +919,13 @@ export function curveTablePage(
   }
   // Missing values last either way; ties (common for rank, and for the
   // conductor within an isogeny class) by increasing conductor, then Faltings
-  // height, then id. curves.js sorts the same way, and so does the landing
-  // plots' paintOrder: the first of the rows that tie is the dot on top.
+  // height, then id. The landing plots' paintOrder sorts the same way: the
+  // first of the rows that tie is the dot on top.
   const byNullsLast = (av: number | null, bv: number | null, dir: number): number => {
     if (av == null) return bv == null ? 0 : 1
     if (bv == null) return -1
     return (av - bv) * dir
   }
-  const sorted = curves
-    .map((c) => ({ c, v: sortVal(c), lc: c.conductor != null ? logBigInt(c.conductor) : null }))
-    .sort((a, b) =>
-      byNullsLast(a.v, b.v, sortDir) ||
-      byNullsLast(a.lc, b.lc, 1) ||
-      byNullsLast(a.c.faltings_height, b.c.faltings_height, 1) ||
-      a.c.id - b.c.id)
-    .map((x) => x.c)
   const hasFilter = /^[0-9]+$/.test(query.minrank ?? '')
   const n = Number(query.minrank)
   const eq = query.rankmode === 'eq'
@@ -901,13 +933,21 @@ export function curveTablePage(
   // some curve is in are offered, anything else means all curves.
   const subsets = subsetsOf(curves)
   const subset = pickSubset(subsets, query)
-  const rowHidden = (c: TableCurve): boolean =>
-    (hasFilter && (eq ? c.rank_lower_bound !== n : c.rank_lower_bound < n)) || (subset != null && !subset.has(c))
-  const shown = sorted.filter((c) => !rowHidden(c)).length
+  const matches = (c: TableCurve): boolean =>
+    !(hasFilter && (eq ? c.rank_lower_bound !== n : c.rank_lower_bound < n)) && (subset == null || subset.has(c))
+  const sorted = curves
+    .filter(matches)
+    .map((c) => ({ c, v: sortVal(c), lc: c.conductor != null ? logBigInt(c.conductor) : null }))
+    .sort((a, b) =>
+      byNullsLast(a.v, b.v, sortDir) ||
+      byNullsLast(a.lc, b.lc, 1) ||
+      byNullsLast(a.c.faltings_height, b.c.faltings_height, 1) ||
+      a.c.id - b.c.id)
+    .map((x) => x.c)
+  const paged = paginate(sorted, query.page)
   const restricted = hasFilter && (eq || n > 0)
-  // Plain text (curves.js builds the same string): e.g. "Curves with rank
-  // lower bound ≥ 5 and torsion ℤ/2ℤ", "Curves with trivial torsion",
-  // "Mordell curves with rank lower bound = 3".
+  // Plain text: e.g. "Curves with rank lower bound ≥ 5 and torsion ℤ/2ℤ",
+  // "Curves with trivial torsion", "Mordell curves with rank lower bound = 3".
   const rankPhrase = restricted ? `rank lower bound ${eq ? '=' : '≥'} ${n}` : null
   const phrases = [rankPhrase, subset?.phrase ?? null].filter((x) => x != null)
   const pageTitle =
@@ -915,6 +955,36 @@ export function curveTablePage(
       ? `${subset?.noun ?? 'Curves'}${phrases.length ? ` with ${phrases.join(' and ')}` : ''}`
       : 'All curves'
   const heading = escapeHtml(pageTitle)
+  // The (HTML-escaped) URL of this view with some of its state changed,
+  // leaving out whatever is the default; a change of sort or filter starts
+  // again at page 1. curves.js builds the same query from the controls.
+  interface View {
+    sortKey: string
+    sortDir: number
+    minrank: number | null // the rank filter, when it restricts anything
+    eq: boolean
+    subset: { kind: string; key: string } | null
+    page: number
+  }
+  const current: View = { sortKey, sortDir, minrank: restricted ? n : null, eq, subset, page: paged.page }
+  const viewHref = (change: Partial<View>): string => {
+    const v = { ...current, page: 1, ...change }
+    const q = new URLSearchParams()
+    if (v.sortKey !== 'rank' || v.sortDir !== -1) {
+      q.set('sort', v.sortKey)
+      if (v.sortDir === -1) q.set('dir', 'desc')
+    }
+    if (v.minrank != null) q.set('minrank', String(v.minrank))
+    if (v.eq) q.set('rankmode', 'eq')
+    if (v.subset != null) q.set(v.subset.kind, v.subset.key)
+    if (v.page > 1) q.set('page', String(v.page))
+    const qs = q.toString()
+    return '/curves' + (qs ? '?' + qs.replace(/&/g, '&amp;') : '')
+  }
+  const links: RowLinks = {
+    rank: (rank) => viewHref({ minrank: rank, eq: true }),
+    torsion: (key) => viewHref({ subset: { kind: 'torsion', key } }),
+  }
   // Record cells: for each metric, a curve is a record when no curve of equal
   // or higher rank has a strictly smaller value (ties share it) — the same
   // rule as store.recordBadges and the curve page's ★ badge, computed for all
@@ -948,32 +1018,20 @@ export function curveTablePage(
   const familyFlags = (c: TableCurve): Record<string, MetricRecords> =>
     Object.fromEntries(curveFamilies(c.c4, c.c6).map((k) => [k, metricFlags(familyRecords.get(k)?.get(c.id))]))
   const use = { torsion: subset?.kind === 'torsion', families: subset?.kind === 'family' ? [subset.key] : [] }
-  const rows = sorted
+  const rows = paged.items
     .map((c) =>
-      curveTableRow(c, rowHidden(c), metricFlags(records.get(c.id)), metricFlags(torsionRecords.get(c.id)), familyFlags(c), use),
+      curveTableRow(c, metricFlags(records.get(c.id)), metricFlags(torsionRecords.get(c.id)), familyFlags(c), use, links),
     )
     .join('\n')
-  // Query string for the state where `key` is the sort column — clicking the
-  // active column reverses it, a new column gets its default direction; the
-  // rank filter is carried along. Mirrors the inline script's apply().
-  const headerHref = (key: string): string => {
-    const dir = key === sortKey ? -sortDir : key === 'rank' ? -1 : 1
-    const q = new URLSearchParams()
-    if (key !== 'rank' || dir !== -1) {
-      q.set('sort', key)
-      if (dir === -1) q.set('dir', 'desc')
-    }
-    if (restricted) q.set('minrank', String(n))
-    if (eq) q.set('rankmode', 'eq')
-    if (subset != null) q.set(subset.kind, subset.key)
-    const qs = q.toString()
-    return '/curves' + (qs ? '?' + qs.replace(/&/g, '&amp;') : '')
-  }
+  // Clicking the active column reverses it; a new column gets its default
+  // direction (high rank first, small values first).
+  const headerHref = (key: string): string =>
+    viewHref({ sortKey: key, sortDir: key === sortKey ? -sortDir : key === 'rank' ? -1 : 1 })
   const sortHeader = (key: string, label: string, extraClass = 'num', title = ''): string =>
-    `<th class="${extraClass}"><a class="sort${key === sortKey ? (sortDir === 1 ? ' asc' : ' desc') : ''}" data-key="${key}" href="${headerHref(key)}"${title ? ` title="${title}"` : ''}>${label}</a></th>`
+    `<th class="${extraClass}"><a class="sort${key === sortKey ? (sortDir === 1 ? ' asc' : ' desc') : ''}" href="${headerHref(key)}"${title ? ` title="${title}"` : ''}>${label}</a></th>`
   const inner = `
       <p class="page-nav"><a href="/">&larr; home</a></p>
-      <h2 id="table-title">${heading}</h2>
+      <h2>${heading}</h2>
       <p class="page-subtitle">Click a column header to sort; click again to reverse. Curves missing a
       value (no primes of bad reduction supplied yet) sort last.</p>
       <p class="table-download"><a href="/database.json" download>Download the database (JSON) &darr;</a></p>
@@ -994,7 +1052,7 @@ export function curveTablePage(
             : ''
         }
         <noscript><button type="submit">apply</button></noscript>
-        <span class="muted">showing <span id="curve-count">${shown}</span> of ${curves.length} curves</span>
+        <span class="muted">showing ${pageRange(paged)}${paged.total !== curves.length ? ` &middot; ${curves.length} in all` : ''}</span>
       </form>
       <div class="table-scroll">
       <table class="curves-table" id="curves-table">
@@ -1015,13 +1073,15 @@ export function curveTablePage(
         </tbody>
       </table>
       </div>
+      ${pagerNav(paged, (page) => viewHref({ page }))}
       <script src="/curves.js" defer></script>`
-  // Every sort order and filter is a view of the one table.
+  // Every sort order and filter is a view of the one table; its later pages
+  // are not search results of their own.
   return layout(
-    `${pageTitle} — Elliptic Curve Rank Leaderboard`,
+    `${pageTitle}${paged.page > 1 ? `, page ${paged.page}` : ''} — Elliptic Curve Rank Leaderboard`,
     inner,
     user,
-    canonicalLink('/curves'),
+    paged.page > 1 ? NOINDEX : canonicalLink('/curves'),
     'Every elliptic curve on the leaderboard as a sortable table: equation, rank lower bound, torsion subgroup, conductor, discriminant, Faltings height, and naive height.',
   )
 }
@@ -1235,14 +1295,13 @@ function subsetParam(s: Subset): string {
 }
 
 // The selector's options: all curves, then each group of subsets under its
-// <optgroup> (torsion, then the families by j-invariant). The data attributes
-// let curves.js build the heading as curveTablePage does.
+// <optgroup> (torsion, then the families by j-invariant).
 function subsetOptions(subsets: Subset[], sel: Subset | null): string {
   const groups = [...new Set(subsets.map((s) => s.group))]
   const optgroup = (group: string): string => {
     const opts = subsets
       .filter((s) => s.group === group)
-      .map((s) => `<option value="${s.kind}:${s.key}"${s.noun ? ` data-noun="${s.noun}" data-name="${s.name}" title="${s.noun}"` : ''}${s.phrase ? ` data-phrase="${s.phrase}"` : ''}${s === sel ? ' selected' : ''}>${s.option}</option>`)
+      .map((s) => `<option value="${s.kind}:${s.key}"${s.noun ? ` title="${s.noun}"` : ''}${s === sel ? ' selected' : ''}>${s.option}</option>`)
     return `<optgroup label="${group}">${opts.join('')}</optgroup>`
   }
   return `<option value=""${sel == null ? ' selected' : ''}>all curves</option>${groups.map(optgroup).join('')}`
@@ -1996,9 +2055,9 @@ export function apiDocsPage(user: User | null = null): string {
 // each curve; later rank improvements by others leave that credit in place).
 // Best rank first, so a contributor's strongest results lead. A static table —
 // no client-side sorting needed here.
-function submittedCurvesSection(curves: TableCurve[], records: BatchRecords): string {
-  const heading = `<h3>Curves <span class="muted">(${curves.length})</span></h3>`
-  if (curves.length === 0) {
+function submittedCurvesSection(userId: number, curves: Page<TableCurve>, records: BatchRecords): string {
+  const heading = `<h3>Curves <span class="muted">(${curves.total})</span></h3>`
+  if (curves.total === 0) {
     return `<section class="my-curves">
         ${heading}
         <p class="muted">No curves currently attributed to this user.</p>
@@ -2009,18 +2068,21 @@ function submittedCurvesSection(curves: TableCurve[], records: BatchRecords): st
   // activity.
   const metricFlags = (r: RecordFlags | undefined): MetricRecords =>
     r ? { conductor: r.conductor, naive: r.naive, faltings: r.faltings, disc: r.discriminant } : {}
-  const rows = curves
+  const rows = curves.items
     .map((c) => {
       const families = records.families.get(c.id) ?? {}
       const familyFlags = Object.fromEntries(Object.entries(families).map(([k, f]) => [k, metricFlags(f)]))
-      return curveTableRow(c, false, metricFlags(records.overall.get(c.id)), metricFlags(records.torsion.get(c.id)), familyFlags, {
+      return curveTableRow(c, metricFlags(records.overall.get(c.id)), metricFlags(records.torsion.get(c.id)), familyFlags, {
         torsion: true,
         families: Object.keys(families),
       })
     })
     .join('\n')
-  return `<section class="my-curves">
-        ${heading}
+  // Page links land back on the table, below the profile's header.
+  const pager = pagerNav(curves, (page) => `/user/${userId}${page > 1 ? `?page=${page}` : ''}#curves`)
+  return `<section class="my-curves" id="curves">
+        ${heading}${pager ? `
+        <p class="muted">showing ${pageRange(curves)}</p>` : ''}
         <div class="table-scroll">
         <table class="curves-table">
           <thead>
@@ -2040,6 +2102,7 @@ function submittedCurvesSection(curves: TableCurve[], records: BatchRecords): st
           </tbody>
         </table>
         </div>
+        ${pager}
       </section>`
 }
 
@@ -2169,7 +2232,8 @@ export interface PublicUser {
 
 export function userPage(
   profile: PublicUser,
-  curves: TableCurve[],
+  // One page of the user's curves; `records` covers the curves on it.
+  curves: Page<TableCurve>,
   records: BatchRecords,
   contributions: Contribution[] = [],
   viewer: User | null = null,
@@ -2195,14 +2259,14 @@ export function userPage(
         </div>
       </div>
       ${about}
-      ${submittedCurvesSection(curves, records)}
+      ${submittedCurvesSection(profile.id, curves, records)}
       ${contributionsSection(contributions)}`
   const plainName = profile.display_name || `user #${profile.id}`
   return layout(
-    `${plainName} — Elliptic Curve Rank Leaderboard`,
+    `${plainName}${curves.page > 1 ? `, page ${curves.page}` : ''} — Elliptic Curve Rank Leaderboard`,
     inner,
     viewer,
-    canonicalLink(`/user/${profile.id}`),
+    curves.page > 1 ? NOINDEX : canonicalLink(`/user/${profile.id}`),
     `Curves and contributions submitted to the Elliptic Curve Rank Leaderboard by ${plainName}.`,
   )
 }
