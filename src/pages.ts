@@ -2040,7 +2040,8 @@ export function apiDocsPage(user: User | null = null): string {
         <li>Do not say that a curve's points or rank were changed unless the curve page shows
         the change.</li>
       </ul>
-      <p>Commentary outside this scope may be removed.</p>
+      <p>Commentary outside this scope may be removed, and an account that keeps adding it may be
+      suspended.</p>
       <p>Commentary is plain text (HTML is shown literally), except that <code>curve#123</code>
       or <code>curve #123</code> is displayed as a link to curve 123.</p>
       <pre><code>${escapeHtml(commentReq)}</code></pre>
