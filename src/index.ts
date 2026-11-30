@@ -125,6 +125,8 @@ app.get('/curve/:file{[0-9]+\\.json}', async (c) => {
 // nothing changed — the body only changes when a submission does. With a
 // filename it is served as an attachment (the downloadable .json files);
 // without one, inline (API queries).
+// noindex: curve pages link to these files, so crawlers fetch them, but the
+// page is the thing to find in a search, not its raw data.
 async function jsonDownload(req: Request, payload: string, filename?: string): Promise<Response> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload))
   const etag =
@@ -137,6 +139,7 @@ async function jsonDownload(req: Request, payload: string, filename?: string): P
   const headers: Record<string, string> = {
     'content-type': 'application/json; charset=UTF-8',
     'cache-control': 'no-cache',
+    'x-robots-tag': 'noindex',
     etag,
   }
   if (filename) headers['content-disposition'] = `attachment; filename="${filename}"`
@@ -263,6 +266,21 @@ app.get('/curve/:id/commentary-history', async (c) => {
   const curve = await c.env.DB.prepare('SELECT * FROM curves WHERE id = ?').bind(id).first<CurveRow>()
   if (!curve) return c.html(notFoundPage(c.get('user')), 404)
   return c.html(commentHistoryPage(curve, await commentHistory(c.env, id), c.get('user')))
+})
+
+// Every page worth a search result, for crawlers (public/robots.txt points
+// here): the fixed pages and one entry per curve. The /curves table links
+// every curve too, but it is far larger than the 2 MB of a page Googlebot
+// reads, so most of its links are never seen.
+app.get('/sitemap.xml', async (c) => {
+  const paths = ['/', '/curves', '/recent', '/progress', '/literature', '/api', '/acknowledge']
+  for (const curve of await plotCurves(c.env)) paths.push(`/curve/${curve.id}`)
+  const urls = paths.map((p) => `<url><loc>${SITE_ORIGIN}${p}</loc></url>`).join('\n')
+  return c.body(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`,
+    200,
+    { 'content-type': 'application/xml; charset=UTF-8', 'cache-control': 'public, max-age=3600' },
+  )
 })
 
 app.get('/api', (c) => c.html(apiDocsPage(c.get('user'))))

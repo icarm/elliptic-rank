@@ -72,19 +72,37 @@ const SITE_DESCRIPTION =
   'Can we find small elliptic curves of high rank? A leaderboard of certified ' +
   'Mordell–Weil rank lower bounds, ordered by conductor, discriminant, Faltings height, and naive height.'
 
-// `head` is extra markup for <head>, e.g. a canonical link or robots meta.
-export function layout(title: string, bodyInner: string, user: User | null = null, head = ''): string {
+// What search engines should do with a page, as markup for layout's `head`.
+// Every indexable page names its own path as canonical, so that the same page
+// under other query strings (?metric=, ?sort=, ?primes_error=, …) is not
+// crawled as a separate, duplicate one; views that are not worth a search
+// result of their own (edit histories, feed pages past the first) are noindex.
+// Never both on one page: Google treats that as conflicting signals.
+function canonicalLink(path: string): string {
+  return `<link rel="canonical" href="${SITE_ORIGIN}${path}" />`
+}
+const NOINDEX = '<meta name="robots" content="noindex, follow" />'
+
+// `head` is extra markup for <head> (canonicalLink or NOINDEX); `description`
+// is the page's own summary for search results and link previews.
+export function layout(
+  title: string,
+  bodyInner: string,
+  user: User | null = null,
+  head = '',
+  description = SITE_DESCRIPTION,
+): string {
   return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${escapeHtml(title)}</title>
-    <meta name="description" content="${escapeHtml(SITE_DESCRIPTION)}" />
+    <meta name="description" content="${escapeHtml(description)}" />
     <meta property="og:site_name" content="Elliptic Curve Rank Leaderboard" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="${escapeHtml(title)}" />
-    <meta property="og:description" content="${escapeHtml(SITE_DESCRIPTION)}" />
+    <meta property="og:description" content="${escapeHtml(description)}" />
     <meta property="og:image" content="${SITE_ORIGIN}/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -363,6 +381,7 @@ export function progressPage(
       <h2>Progress</h2>
       <p class="muted">No curves recorded yet.</p>`,
       user,
+      NOINDEX,
     )
   }
 
@@ -572,7 +591,13 @@ export function progressPage(
       </section>
       <script type="application/json" id="progress-data">${progressData}</script>
       <script src="/progress.js" defer></script>`
-  return layout('Progress — Elliptic Curve Rank Leaderboard', inner, user)
+  return layout(
+    'Progress — Elliptic Curve Rank Leaderboard',
+    inner,
+    user,
+    canonicalLink('/progress'),
+    'How the smallest known elliptic curve of each rank has improved as curves were submitted, by conductor, discriminant, Faltings height, or naive height.',
+  )
 }
 
 // The submission form's initial contents (from ?from=<id>): a curve's
@@ -738,9 +763,7 @@ export function landingPage(
   // ?subset= and ?from= variants point at it as canonical, and the heavy
   // ?show=all view is kept out of the index (noindex, not canonical, since
   // Google treats the two together as conflicting signals).
-  const head = showAll
-    ? '<meta name="robots" content="noindex, follow" />'
-    : `<link rel="canonical" href="${SITE_ORIGIN}/" />`
+  const head = showAll ? NOINDEX : canonicalLink('/')
   return layout('Elliptic Curve Rank Leaderboard', inner, user, head)
 }
 
@@ -993,7 +1016,14 @@ export function curveTablePage(
       </table>
       </div>
       <script src="/curves.js" defer></script>`
-  return layout(`${pageTitle} — Elliptic Curve Rank Leaderboard`, inner, user)
+  // Every sort order and filter is a view of the one table.
+  return layout(
+    `${pageTitle} — Elliptic Curve Rank Leaderboard`,
+    inner,
+    user,
+    canonicalLink('/curves'),
+    'Every elliptic curve on the leaderboard as a sortable table: equation, rank lower bound, torsion subgroup, conductor, discriminant, Faltings height, and naive height.',
+  )
 }
 
 export interface CurveRow {
@@ -1040,6 +1070,28 @@ function weierstrassEq(ainvs: string[]): string {
   rhs = append(rhs, term(a4, 'x'))
   rhs = append(rhs, term(a6, ''))
   return `${lhs} = ${rhs}`
+}
+
+// weierstrassEq as plain text: "y² + y = x³ − 6349808647x + 193146346911036".
+function weierstrassText(ainvs: string[]): string {
+  return weierstrassEq(ainvs)
+    .replace(/<sup>2<\/sup>/g, '\u00b2')
+    .replace(/<sup>3<\/sup>/g, '\u00b3')
+    .replace(/&minus;/g, '\u2212')
+}
+
+// A curve page's meta description: what tells this curve from the thousands
+// of others in a search result — its equation, rank, torsion and conductor,
+// then the start of its commentary. Long numbers are clipped.
+function curveDescription(curve: CurveRow, ainvs: string[], comment: CommentView | null): string {
+  const torsion = curve.torsion != null ? torsionText(curve.torsion) : null
+  const facts = [
+    `rank \u2265 ${curve.rank_lower_bound}`,
+    torsion == null ? null : torsion === 'trivial' ? 'trivial torsion' : `torsion ${torsion}`,
+    curve.conductor ? `conductor ${clip(curve.conductor, 40)}` : null,
+  ].filter((x) => x != null)
+  const note = comment?.content.replace(/\s+/g, ' ').trim()
+  return `Elliptic curve ${clip(weierstrassText(ainvs), 120)} over \u211a: ${facts.join(', ')}.${note ? ` ${clip(note, 200)}` : ''}`
 }
 
 // Render a stored torsion structure (JSON array of invariant factors, e.g.
@@ -1403,7 +1455,13 @@ export function curveDetailPage(
       </section>
       ${curve.conductor == null ? badPrimesSection(curve.id, user, primesError) : ''}
       ${commentSection(curve.id, comment, user)}`
-  return layout(`curve #${curve.id} — Elliptic Curve Rank Leaderboard`, inner, user)
+  return layout(
+    `curve #${curve.id} (rank ≥ ${curve.rank_lower_bound}) — Elliptic Curve Rank Leaderboard`,
+    inner,
+    user,
+    canonicalLink(`/curve/${curve.id}`),
+    curveDescription(curve, ainvs, comment),
+  )
 }
 
 // An edit to commentary shown as a word diff against the version before it:
@@ -1454,7 +1512,7 @@ export function commentHistoryPage(
       <h2>Commentary history</h2>
       <p class="page-subtitle">${entries.length} edit${entries.length === 1 ? '' : 's'}${entries.length > 1 ? ', newest first, each shown as changes from the version before it: <del>removed</del>, <ins>added</ins>' : ''}.</p>
       <ul class="comment-history">${list}</ul>`
-  return layout('Commentary history — Elliptic Curve Rank Leaderboard', inner, user)
+  return layout('Commentary history — Elliptic Curve Rank Leaderboard', inner, user, NOINDEX)
 }
 
 // A feed entry's compact record badges: which metrics the curve currently
@@ -1591,7 +1649,14 @@ export function activityPage(
       ${list}
       <nav class="pager">${newerLink} ${newest} ${olderLink}</nav>
       <script src="/relative-time.js" defer></script>`
-  return layout('Recent activity — Elliptic Curve Rank Leaderboard', inner, user)
+  // Only the top of the feed is a page to index; `newer` is set on the rest.
+  return layout(
+    'Recent activity — Elliptic Curve Rank Leaderboard',
+    inner,
+    user,
+    newer ? NOINDEX : canonicalLink('/recent'),
+    'The newest curves, rank improvements, and commentary edits on the Elliptic Curve Rank Leaderboard.',
+  )
 }
 
 // Render a number-ish string, truncating very long values with an ellipsis.
@@ -1731,7 +1796,7 @@ export function submitResultPage(
         ${detail}
       </div>`
   }
-  return layout('Submission result', inner, user)
+  return layout('Submission result', inner, user, NOINDEX)
 }
 
 export function apiDocsPage(user: User | null = null): string {
@@ -1918,7 +1983,13 @@ export function apiDocsPage(user: User | null = null): string {
             }</li>`,
         ).join('\n        ')}
       </ul>`
-  return layout('API — Elliptic Curve Rank Leaderboard', inner, user)
+  return layout(
+    'API — Elliptic Curve Rank Leaderboard',
+    inner,
+    user,
+    canonicalLink('/api'),
+    'How to download the Elliptic Curve Rank Leaderboard database as JSON and submit curves with an API token.',
+  )
 }
 
 // The curves attributed to the signed-in user (they were the first to record
@@ -2083,7 +2154,7 @@ export function profilePage(
           <button type="submit">Generate new token</button>
         </form>
       </section>`
-  return layout('Profile — Elliptic Curve Rank Leaderboard', inner, user)
+  return layout('Profile — Elliptic Curve Rank Leaderboard', inner, user, NOINDEX)
 }
 
 // The public profile shown at /user/:id. Deliberately excludes email and
@@ -2126,7 +2197,14 @@ export function userPage(
       ${about}
       ${submittedCurvesSection(curves, records)}
       ${contributionsSection(contributions)}`
-  return layout(`${profile.display_name || `user #${profile.id}`} — Elliptic Curve Rank Leaderboard`, inner, viewer)
+  const plainName = profile.display_name || `user #${profile.id}`
+  return layout(
+    `${plainName} — Elliptic Curve Rank Leaderboard`,
+    inner,
+    viewer,
+    canonicalLink(`/user/${profile.id}`),
+    `Curves and contributions submitted to the Elliptic Curve Rank Leaderboard by ${plainName}.`,
+  )
 }
 
 export function notFoundPage(user: User | null = null): string {
@@ -2134,6 +2212,7 @@ export function notFoundPage(user: User | null = null): string {
     'Not found',
     `<p class="page-nav"><a href="/">&larr; home</a></p><h2>Not found</h2><p>No such page.</p>`,
     user,
+    NOINDEX,
   )
 }
 
@@ -2182,7 +2261,13 @@ export function literaturePage(user: User | null = null): string {
       Suggestions are welcome on <a class="external" href="https://icarm.zulipchat.com/#narrow/channel/519875-general/topic/Elliptic.20Curve.20Rank.20Leaderboard/near/603443505">Zulip</a>
       or <a class="external" href="https://github.com/icarm/elliptic-rank/issues">GitHub</a>.</p>
       <p class="bib-toc">${toc}</p>${sections}`
-  return layout('Literature — Elliptic Curve Rank Leaderboard', inner, user)
+  return layout(
+    'Literature — Elliptic Curve Rank Leaderboard',
+    inner,
+    user,
+    canonicalLink('/literature'),
+    'The essential literature on elliptic curves of high rank: the history of rank records, the families and K3 surfaces they come from, search methods, and rank bounds.',
+  )
 }
 
 export function acknowledgePage(user: User | null = null): string {
@@ -2203,5 +2288,11 @@ export function acknowledgePage(user: User | null = null): string {
         <li>&ldquo;We are grateful to the Institute for Computer-Aided Reasoning in Mathematics (ICARM)
         for technical support provided under NSF Grant DMS 2425401.&rdquo;</li>
       </ul>`
-  return layout('Acknowledgement — Elliptic Curve Rank Leaderboard', inner, user)
+  return layout(
+    'Acknowledgement — Elliptic Curve Rank Leaderboard',
+    inner,
+    user,
+    canonicalLink('/acknowledge'),
+    'How to acknowledge ICARM and NSF Grant DMS 2425401 in work that uses the Elliptic Curve Rank Leaderboard.',
+  )
 }

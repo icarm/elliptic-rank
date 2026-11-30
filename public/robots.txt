@@ -1,2 +1,6 @@
 User-agent: *
 Allow: /
+# Login redirects to GitHub; nothing to crawl.
+Disallow: /auth/
+
+Sitemap: https://elliptic-rank.icarm.cloud/sitemap.xml
