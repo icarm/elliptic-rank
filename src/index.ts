@@ -455,9 +455,9 @@ app.post('/api/submit', async (c) => {
   return c.json({ ...result, leaderboard }, result.ok ? 200 : 422)
 })
 
-// "Add more points" on a curve page: a form for further points on that curve.
-// Only the new points are entered; the handler below prepends the witness on
-// record and submits the curve as the landing page's form would.
+// "Add more points" on a curve page: a form for that curve's witness, prefilled
+// with the points on record. The handler below submits the curve with the
+// points entered, as the landing page's form would.
 app.get('/curve/:id/improve', async (c) => {
   const id = Number(c.req.param('id'))
   const curve = Number.isInteger(id) && id >= 0 ? await loadWitness(c.env, id) : null
@@ -489,10 +489,10 @@ app.post('/curve/:id/improve', async (c) => {
   // A submission that cannot be parsed, or has no points, goes back to the form
   // with what was entered; it does not count against the rate limit.
   const entered = String((await c.req.parseBody()).points ?? '')
-  let added: [string, string][]
+  let points: [string, string][]
   try {
-    added = parsePoints(entered)
-    if (added.length === 0) throw new Error('enter at least one point')
+    points = parsePoints(entered)
+    if (points.length === 0) throw new Error('enter at least one point')
   } catch (e) {
     return c.html(improvePage(curve, user, e instanceof Error ? e.message : String(e), entered), 422)
   }
@@ -512,20 +512,15 @@ app.post('/curve/:id/improve', async (c) => {
       429,
     )
   }
-  const k = curve.points.length
   const gp = await getGp()
-  const result = verify(gp, { ainvs: curve.ainvs, points: [...curve.points, ...added] })
+  const result = verify(gp, { ainvs: curve.ainvs, points })
   const submit: SubmitInfo | null = result.ok ? await recordCurve(c.env, user.id, result) : null
   if (submit) {
     c.executionCtx.waitUntil(
       notifyRecord(c.env, submit, user.display_name ?? null, new URL(c.req.url).origin),
     )
   }
-  // The verifier numbers the points of the combined list.
-  const errorNote = k
-    ? `Points are numbered from 0, with the ${k} already on record first: yours ${added.length === 1 ? `is point ${k}` : `are points ${k} to ${k + added.length - 1}`}.`
-    : undefined
-  return c.html(submitResultPage(result, user, submit, undefined, { ...origin, errorNote }), result.ok ? 200 : 422)
+  return c.html(submitResultPage(result, user, submit, undefined, origin), result.ok ? 200 : 422)
 })
 
 // JSON API: backfill the conductor of an already-recorded curve from its primes

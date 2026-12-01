@@ -1510,8 +1510,8 @@ export function curveDetailPage(
         <h3>Witness: ${points.length ? `${points.length} independent point${points.length === 1 ? '' : 's'}` : 'no points (rank &ge; 0 needs none)'}
           ${
             user
-              ? `<a class="improve-link" href="/curve/${curve.id}/improve" title="submit further points on this curve, to improve its rank bound">add more points &rarr;</a>`
-              : `<a class="improve-link" href="/auth/github?return_to=${encodeURIComponent(`/curve/${curve.id}/improve`)}" title="log in, then submit further points on this curve">log in to add more points &rarr;</a>`
+              ? `<a class="improve-link" href="/curve/${curve.id}/improve" title="edit or extend this curve's witness points, to improve its rank bound">add more points &rarr;</a>`
+              : `<a class="improve-link" href="/auth/github?return_to=${encodeURIComponent(`/curve/${curve.id}/improve`)}" title="log in, then edit or extend this curve's witness points">log in to add more points &rarr;</a>`
           }</h3>
         <ul class="point-list">
           ${pointList}
@@ -1537,38 +1537,44 @@ export interface ImproveCurve {
   rank: number
 }
 
-// /curve/:id/improve — "add more points" on a curve page leads here. Only the
-// new points are entered: the equation is fixed and the witness on record is
-// prepended by the server, so there is no equation to mistype and no
-// commentary or primes field (a submission cannot change either for a curve
-// that has them). `error` and `entered` re-show a submission that could not be
-// parsed.
+// /curve/:id/improve — "add more points" on a curve page leads here. The
+// points box holds the whole witness, prefilled with the one on record, and
+// what is submitted is exactly what is verified: an improver usually has a
+// complete independent set rather than "extras", and may want to replace
+// points, not only add them. Unlike the landing page's form, the equation is
+// fixed, so there is none to mistype, and there is no commentary or primes
+// field (a submission cannot change either for a curve that has them).
+// `error` and `entered` re-show a submission that could not be parsed.
 export function improvePage(
   curve: ImproveCurve,
   user: User | null = null,
   error: string | null = null,
-  entered = '',
+  entered: string | null = null,
 ): string {
   const k = curve.points.length
   const here = `/curve/${curve.id}/improve`
-  const onRecord = k
-    ? `a witness of ${k} independent point${k === 1 ? '' : 's'}`
-    : 'no witness points'
+  const text = entered ?? curve.points.map(([x, y]) => `${x}, ${y}`).join('\n')
+  // Tall enough to show the witness and a few new lines without scrolling.
+  const rows = Math.min(Math.max(text.split('\n').length + 3, 6), 24)
   const inner = `
       <p class="page-nav"><a href="/curve/${curve.id}">&larr; curve #${curve.id}</a></p>
       <section class="submit">
         <h2>Add points to curve #${curve.id}</h2>
         <div class="curve-eq eq">${weierstrassEq(curve.ainvs)}</div>
-        <p class="submit-help">This curve is on record at rank &ge; ${curve.rank}, with ${onRecord}.
-        Enter one or more further points on the equation above (the curve's global minimal model).
-        ${k ? `They are added to the ${k === 1 ? 'point' : `${k} points`} on record, and the combined set` : 'They'}
-        must be independent in <span class="eqi">E(&#8474;)</span> modulo torsion; the record improves
-        if that proves a rank above ${curve.rank}.</p>
+        <p class="submit-help">This curve is on record at rank &ge; ${curve.rank}.
+        ${
+          k
+            ? `Its witness of ${k} independent point${k === 1 ? '' : 's'} is below: add your new point(s), or replace points, and submit.`
+            : 'It has no witness points yet: enter some below and submit.'
+        }
+        All points are on the equation above (the curve's global minimal model) and must be independent
+        in <span class="eqi">E(&#8474;)</span> modulo torsion. The record improves if they prove a rank
+        above ${curve.rank}.</p>
         ${error ? `<p class="form-error">${escapeHtml(error)}</p>` : ''}
         <form method="post" action="${here}">
           <label class="field">
-            <span>new points <span class="muted">&mdash; one per line, <code>x, y</code> (integers or rationals like <code>3/16</code>); bracketed forms such as <code>(x, y)</code> or a PARI vector <code>[[x, y], ...]</code> are accepted too</span></span>
-            <textarea name="points" rows="6" ${user ? 'required' : 'disabled'}>${escapeHtml(entered)}</textarea>
+            <span>points <span class="muted">&mdash; the whole witness, one point per line, <code>x, y</code> (integers or rationals like <code>3/16</code>); bracketed forms such as <code>(x, y)</code> or a PARI vector <code>[[x, y], ...]</code> are accepted too</span></span>
+            <textarea name="points" rows="${rows}" ${user ? 'required' : 'disabled'}>${escapeHtml(text)}</textarea>
           </label>
           <div class="submit-row">${
             user
@@ -1576,9 +1582,9 @@ export function improvePage(
               : `<a class="login-to-submit" href="/auth/github?return_to=${encodeURIComponent(here)}">Log in to submit</a>`
           }</div>
         </form>
-        <p class="muted">To replace the witness with a different set of points, or to submit the curve
-        in another model, use the <a href="/?from=${curve.id}#submit">main form</a>, prefilled with
-        this curve. Commentary is edited on <a href="/curve/${curve.id}#commentary">the curve's page</a>.</p>
+        <p class="muted">To submit the curve in another model, use the
+        <a href="/?from=${curve.id}#submit">main form</a>, prefilled with this curve. Commentary is
+        edited on <a href="/curve/${curve.id}#commentary">the curve's page</a>.</p>
       </section>`
   return layout(`Add points to curve #${curve.id} — Elliptic Curve Rank Leaderboard`, inner, user, NOINDEX)
 }
@@ -1880,8 +1886,8 @@ export function submitResultPage(
   // not recorded.
   commentary?: string,
   // Where the submission came from, when not the landing page's form: the
-  // link back to it, and a note to show under the errors of a rejection.
-  origin: { href: string; label: string; errorNote?: string } | null = null,
+  // link back to it.
+  origin: { href: string; label: string } | null = null,
 ): string {
   let inner: string
   if (result.ok && result.independence) {
@@ -1936,7 +1942,6 @@ export function submitResultPage(
           ${result.errors.map((e) => `<li>${escapeHtml(e)}</li>`).join('\n          ')}
         </ul>
         ${detail}
-        ${origin?.errorNote ? `<p class="muted">${origin.errorNote}</p>` : ''}
       </div>`
   }
   return layout('Submission result', inner, user, NOINDEX)
