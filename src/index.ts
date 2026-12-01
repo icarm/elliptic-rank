@@ -567,7 +567,7 @@ app.post('/submit-form', async (c) => {
       notifyRecord(c.env, submit, user.display_name ?? null, new URL(c.req.url).origin),
     )
   }
-  return c.html(submitResultPage(result, user, submit), result.ok ? 200 : 422)
+  return c.html(submitResultPage(result, user, submit, commentary), result.ok ? 200 : 422)
 })
 
 // --- Auth ---

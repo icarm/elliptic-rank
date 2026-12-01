@@ -967,6 +967,16 @@ a.record-badge:hover {
 
 .comment-section { margin: 2rem 0; }
 
+/* On the submission result: commentary that was entered but not recorded. */
+.commentary-not-recorded {
+  margin: 1rem 0 0;
+  padding: 0.75rem 1rem;
+  border-radius: 4px;
+  background: rgba(184, 134, 11, 0.1);
+}
+
+.commentary-not-recorded p { margin: 0; }
+
 .comment-body {
   white-space: pre-wrap;
   border-left: 3px solid var(--accent);

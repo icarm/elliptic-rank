@@ -481,6 +481,10 @@ export type RecordStatus =
       viaTorsion?: boolean
       viaFamily?: boolean
       viaFamilies?: string[]
+      // Present only when the submission carried commentary: whether it was
+      // recorded. false for a curve that already had commentary, which a
+      // submission never overwrites (it is edited on the curve's page).
+      commentaryRecorded?: boolean
     }
   | {
       // Verified, but not written: the curve is new and places outside the top
@@ -501,6 +505,9 @@ export type RecordStatus =
       family: string | null
       familyPlacement: Placement | null
       limit: number
+      // Present only when the submission carried commentary; always false here,
+      // since nothing is stored for a declined curve.
+      commentaryRecorded?: boolean
     }
 
 // Parse a PARI real ("79.328...", "1.5 E-17") to a JS number for sorting.
@@ -815,6 +822,7 @@ export async function recordCurve(
         family,
         familyPlacement: family == null ? null : verdict.families[family],
         limit,
+        commentaryRecorded: hasCommentary ? false : undefined,
       }
     }
     const { viaTorsion, viaFamily, viaFamilies } = admittedVia(verdict, limit)
@@ -845,11 +853,25 @@ export async function recordCurve(
     const id = ins.meta.last_row_id as number
     if (hasCommentary) await postComment(env, id, userId, commentary!)
     await refreshCurves(env)
-    return { id, status: 'created', rank, conductorRecorded: !!conductor, viaTorsion, viaFamily, viaFamilies }
+    return {
+      id,
+      status: 'created',
+      rank,
+      conductorRecorded: !!conductor,
+      viaTorsion,
+      viaFamily,
+      viaFamilies,
+      commentaryRecorded: hasCommentary ? true : undefined,
+    }
   }
 
   // Existing curve: attach the supplied commentary only if it has none yet.
-  if (hasCommentary && existing.current_comment_id == null) {
+  // Otherwise it is dropped, and the status says so (commentaryRecorded) for
+  // the result page and the API response to pass on. A curve whose commentary
+  // was cleared still has a current comment, the empty one, so it counts as
+  // having commentary.
+  const commentaryRecorded = hasCommentary ? existing.current_comment_id == null : undefined
+  if (commentaryRecorded) {
     await postComment(env, existing.id, userId, commentary!)
   }
 
@@ -898,7 +920,14 @@ export async function recordCurve(
     await logCurveEvent(env, existing.id, userId, 'rank_improved', { oldRank: existing.rank_lower_bound, newRank: rank })
     if (setConductor) await logCurveEvent(env, existing.id, userId, 'primes_recorded')
     await refreshCurves(env)
-    return { id: existing.id, status: 'improved', rank, previousRank: existing.rank_lower_bound, conductorRecorded: setConductor }
+    return {
+      id: existing.id,
+      status: 'improved',
+      rank,
+      previousRank: existing.rank_lower_bound,
+      conductorRecorded: setConductor,
+      commentaryRecorded,
+    }
   }
 
   // setCurveConductor rebuilds the snapshot itself.
@@ -907,5 +936,11 @@ export async function recordCurve(
   } else if (repaired) {
     await refreshCurves(env)
   }
-  return { id: existing.id, status: 'unchanged', rank: existing.rank_lower_bound, conductorRecorded: setConductor }
+  return {
+    id: existing.id,
+    status: 'unchanged',
+    rank: existing.rank_lower_bound,
+    conductorRecorded: setConductor,
+    commentaryRecorded,
+  }
 }

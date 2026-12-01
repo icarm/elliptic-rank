@@ -1369,7 +1369,7 @@ function commentSection(curveId: number, comment: CommentView | null, user: User
           </form>
         </details>`
     : `<p class="muted"><a href="/auth/github">Log in</a> to ${hasContent ? 'edit' : 'add'} commentary.</p>`
-  return `<section class="comment-section">
+  return `<section class="comment-section" id="commentary">
         <h3>Commentary</h3>
         ${body}
         ${meta}
@@ -1746,6 +1746,23 @@ function placementPhrase(p: Placement): string {
   return `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`
 }
 
+// Shown under the leaderboard status when the submission carried commentary
+// that was not recorded (RecordStatus.commentaryRecorded === false): says why,
+// and gives the text back so it is not lost with the form.
+function commentaryNotRecorded(submit: SubmitInfo | null, commentary: string | undefined): string {
+  if (!submit || submit.commentaryRecorded !== false || !commentary) return ''
+  const why =
+    submit.status === 'declined'
+      ? 'The curve was not added to the leaderboard, so there is nothing to attach it to.'
+      : `<a href="/curve/${submit.id}">Curve #${submit.id}</a> already has commentary, which a submission never
+        replaces. To add to it, use <em>edit</em> under the commentary on
+        <a href="/curve/${submit.id}#commentary">the curve's page</a>.`
+  return `<div class="commentary-not-recorded">
+          <p><strong>Your commentary was not recorded.</strong> ${why} You entered:</p>
+          <div class="comment-body">${escapeHtml(commentary)}</div>
+        </div>`
+}
+
 function leaderboardStatus(submit: SubmitInfo | null): string {
   if (!submit) return ''
   if (submit.status === 'declined') {
@@ -1804,6 +1821,9 @@ export function submitResultPage(
   result: VerifyResult,
   user: User | null = null,
   submit: SubmitInfo | null = null,
+  // The commentary submitted with the curve, if any: shown back when it was
+  // not recorded.
+  commentary?: string,
 ): string {
   let inner: string
   if (result.ok && result.independence) {
@@ -1820,7 +1840,7 @@ export function submitResultPage(
       <p class="page-nav"><a href="/">&larr; submit another</a></p>
       <div class="result ${declined ? 'result-declined' : 'result-accepted'}">
         <h2>&#10003; ${wrote ? 'Accepted' : 'Verified'}: rank &ge; ${ind.rankLowerBound}</h2>
-        ${declined ? leaderboardStatus(submit) : ''}
+        ${declined ? leaderboardStatus(submit) + commentaryNotRecorded(submit, commentary) : ''}
         <dl class="result-meta">
           <dt>points</dt><dd>${result.points.length ? `${result.points.length}, all on the curve and independent` : 'none (rank &ge; 0)'}</dd>
           ${
@@ -1842,7 +1862,7 @@ export function submitResultPage(
               : `<p class="muted">Conductor not recorded: ${escapeHtml(result.conductorNote)}.</p>`
             : ''
         }
-        ${declined ? '' : leaderboardStatus(submit)}
+        ${declined ? '' : leaderboardStatus(submit) + commentaryNotRecorded(submit, commentary)}
       </div>`
   } else {
     const offCurve = result.points.filter((p) => !p.onCurve).length
@@ -1955,7 +1975,8 @@ export function apiDocsPage(user: User | null = null): string {
       commentary, attributed to you. It is applied only when the curve has no commentary yet
       &mdash; if the curve already exists and already has commentary, this field is
       <strong>ignored</strong> (use <code>POST /curve/:id/commentary</code> to edit existing
-      commentary). Commentary is plain text, with <code>curve#123</code> links as described
+      commentary). When you send commentary, the response's <code>leaderboard.commentaryRecorded</code>
+      says whether it was recorded. Commentary is plain text, with <code>curve#123</code> links as described
       there.</p>
       <pre><code>${escapeHtml(verifyReq)}</code></pre>
       <p>Returns <code>200</code> with the result below, <code>422</code> if the submission is
