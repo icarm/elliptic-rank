@@ -751,7 +751,10 @@ export async function recordCurve(
   const ainvs = JSON.stringify(result.curve!.ainvs)
   const points = JSON.stringify(result.points.map((p) => p.point))
   const height = toFloat(result.height!.naiveLogHeight)
-  const regulator = result.independence!.regulator
+  // '' when the regulator was not computed (verify.REGULATOR_MAX_POINT_BYTES):
+  // the column is NOT NULL, and SQLite cannot relax that without rebuilding the
+  // table. Readers treat '' as absent.
+  const regulator = result.independence!.regulator ?? ''
   // Faltings height is computed from the minimal model at submission (no primes
   // needed), so it is always present. The conductor is the one prime-gated value;
   // its verified bad primes (stored as a JSON array) travel with it.

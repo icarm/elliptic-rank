@@ -1,4 +1,4 @@
-import { canonicalKey, naiveLogHeight, verify } from '../src/verify.ts'
+import { REGULATOR_MAX_POINT_BYTES, canonicalKey, naiveLogHeight, verify } from '../src/verify.ts'
 import { loadGp } from '../scripts/load-pari.mjs'
 
 // Build a gp() callable from the PARI WASM module (same module, same stack
@@ -437,4 +437,68 @@ if (!noPointsKey.errors.some((e) => e.includes('points must be a list'))) {
   process.exitCode = 1
 } else {
   console.log('missing points list rejected OK')
+}
+
+// The regulator of the witness points is a display-only diagnostic, computed
+// on the global minimal model, so two models of one curve give the same value.
+const num = (s) => Number(s.replace(/\s+/g, '').replace(/E/i, 'e'))
+const rRk12 = verify(gp, RK12)
+const regNonMin = rNonMin.independence?.regulator
+const regMin = rMin.independence?.regulator
+if (
+  !rRk12.ok || rRk12.independence.regulator == null || !(num(rRk12.independence.regulator) > 0) ||
+  regNonMin == null || regMin == null || Math.abs(num(regNonMin) / num(regMin) - 1) > 1e-20
+) {
+  console.error(
+    `FAIL: regulator of witness points: rank-12 ${rRk12.independence?.regulator}, ` +
+      `elkies non-minimal ${regNonMin} vs minimal ${regMin}`,
+  )
+  process.exitCode = 1
+} else {
+  console.log('regulator of witness points OK: present, and the same on both elkies models')
+}
+
+// Witness points over REGULATOR_MAX_POINT_BYTES are certified as usual but get
+// no regulator: its cost grows with the points' size and is unbounded within
+// the input limits. Odd multiples of the rank-12 points keep their classes
+// modulo 2E(Q), so the same certificate applies to them.
+gp(`Ebig = ellinit([${RK12.ainvs.join(',')}]);`)
+const bigPoints = RK12.points.map((p) =>
+  gp(`my(R = ellmul(Ebig, [${p[0]},${p[1]}], 13)); print(R[1]); print(R[2])`).split('\n'),
+)
+const bigBytes = JSON.stringify(bigPoints).length
+const bigStart = Date.now()
+const rBig = verify(gp, { ainvs: RK12.ainvs, points: bigPoints })
+const bigMs = Date.now() - bigStart
+if (bigBytes <= REGULATOR_MAX_POINT_BYTES) {
+  console.error(`FAIL: test points take ${bigBytes} bytes, not over the regulator cutoff`)
+  process.exitCode = 1
+} else if (
+  !rBig.ok || rBig.independence.rankLowerBound !== 12 || rBig.independence.regulator !== null ||
+  !rBig.independence.method.includes('regulator of the witness points not computed')
+) {
+  console.error(
+    `FAIL: large witness: ok=${rBig.ok} rank=${rBig.independence?.rankLowerBound} ` +
+      `regulator=${rBig.independence?.regulator} errors=${JSON.stringify(rBig.errors)}`,
+  )
+  process.exitCode = 1
+} else {
+  console.log(`large witness OK: ${bigBytes} bytes certified at rank >= 12 with no regulator (${bigMs}ms)`)
+}
+
+// Automatic bad-prime recovery is not attempted on a huge discriminant (here
+// about 2100 digits): the trial division and the cofactor's pseudoprimality
+// test would take seconds, and minutes at the coefficient size limit. The
+// curve is still verified, just without a conductor.
+const hugeStart = Date.now()
+const rHuge = verify(gp, { ainvs: ['0', '0', '0', '1' + '0'.repeat(699) + '1', '1' + '0'.repeat(699) + '3'], points: [] })
+const hugeMs = Date.now() - hugeStart
+if (!rHuge.ok || rHuge.conductor !== null || rHuge.badPrimes !== null || rHuge.curve.discriminant.length < 2000) {
+  console.error(
+    `FAIL: huge discriminant: ok=${rHuge.ok} conductor=${rHuge.conductor} ` +
+      `digits=${rHuge.curve?.discriminant.length} errors=${JSON.stringify(rHuge.errors)}`,
+  )
+  process.exitCode = 1
+} else {
+  console.log(`huge discriminant OK: ${rHuge.curve.discriminant.length} digits, no automatic bad primes (${hugeMs}ms)`)
 }

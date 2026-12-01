@@ -12,8 +12,9 @@
 //      (https://johncremona.github.io/papers/filter.pdf, section 2; the method
 //      goes back to Brumer). See `GP_CERT` below for the algorithm and why it
 //      is a rigorous certificate. No floating-point arithmetic is involved in
-//      the accept/reject decision; the Neron-Tate regulator is still computed,
-//      but only as an informational (stored/displayed) diagnostic.
+//      the accept/reject decision; the Neron-Tate regulator of the witness
+//      points is still computed (unless they are very large), but only as an
+//      informational (stored/displayed) diagnostic.
 //
 // Independence of r points modulo torsion proves rank E(Q) >= r without
 // computing the exact rank. We also compute the GLOBAL MINIMAL MODEL invariants (c4,c6), recovered
@@ -76,10 +77,13 @@ export interface IndependenceResult {
   // Exact certificate proving the bound; null when independence could not be
   // certified (rankLowerBound is then the certified partial bound).
   certificate: IndependenceCertificate | null
-  // Informational: the Neron-Tate height-pairing determinant of the submitted
-  // points (approximate; not part of the proof) and the digits it was
-  // computed at.
-  regulator: string
+  // Informational: the regulator of the witness points — the Neron-Tate
+  // height-pairing determinant of the submitted points (approximate; not part
+  // of the proof) — and the digits it was computed at. It is the regulator of
+  // the subgroup the points generate, which is the curve's regulator only if
+  // they generate E(Q) modulo torsion (never checked). null when it was not
+  // computed: the points exceed REGULATOR_MAX_POINT_BYTES, or PARI failed.
+  regulator: string | null
   precisionDigits: number
   method: string
 }
@@ -135,6 +139,16 @@ const MAX_POINTS = 64
 // legitimate submissions need 0, and even a point submitted as 2^40*G is
 // beyond the coordinate size limits, so hitting the cap means "reject".
 const MAX_HALVINGS = 40
+// The regulator of the witness points is computed only when the points, as
+// stored (the JSON of their coordinates on the global minimal model), take at
+// most this many bytes. ellheightmatrix needs the height of every pairwise sum
+// P_i + P_j, so its cost grows with (number of points)^2 times the size of the
+// points: a 100 KB set of 32 points takes over 10 seconds of CPU, and input
+// within the size limits can run the Worker out of CPU time, which kills the
+// request with no response at all. The regulator is display-only, so such a
+// set is certified and recorded without one. The cap is far above every
+// witness on the board (the largest is under 12 KB) and costs about a second.
+export const REGULATOR_MAX_POINT_BYTES = 32 * 1024
 
 // --- Exact independence certificate ---------------------------------------
 //
@@ -397,6 +411,16 @@ function normalizePrimes(rawPrimes: (string | number)[]): string[] {
 // bound costs at most ~25ms even on a several-hundred-digit discriminant.
 const AUTO_FACTOR_BOUND = '10^7'
 
+// Automatic bad-prime detection is not attempted on a discriminant with more
+// decimal digits than this. Its cost grows with the discriminant (the trial
+// divisions linearly, the pseudoprimality test of the cofactor about
+// cubically): a 3000-digit discriminant takes seconds, a 12000-digit one a
+// minute, and input within the coefficient size limit can reach 25000 digits —
+// enough to run the Worker out of CPU time, which kills the request with no
+// response at all. The cap is above every discriminant on the board (the
+// largest has 1302 digits).
+const AUTO_FACTOR_MAX_DISC_DIGITS = 2000
+
 // Attempt to recover the complete set of primes of bad reduction for
 // the curve `E` (already loaded in `gp`) by trial-dividing |disc| up to AUTO_FACTOR_BOUND. Returns the
 // primes iff this fully factors the minimal discriminant — i.e. every cofactor left
@@ -406,8 +430,10 @@ const AUTO_FACTOR_BOUND = '10^7'
 // This is bounded trial division, NOT factoring: it never invokes ECM/MPQS, so
 // it cannot hang on a hard semiprime — it simply gives up (returns null),
 // leaving the primes to be supplied manually. See the file header on why
-// factoring is otherwise avoided.
+// factoring is otherwise avoided. It gives up at once on a discriminant over
+// AUTO_FACTOR_MAX_DISC_DIGITS.
 function autoBadPrimes(gp: Gp): string[] | null {
+  if (evalGp(gp, `#digits(E.disc) > ${AUTO_FACTOR_MAX_DISC_DIGITS}`) === '1') return null
   const out = evalGp(
     gp,
     `my(d=abs(E.disc), f=factor(d,${AUTO_FACTOR_BOUND}), ps=List(), ok=1, r);` +
@@ -703,15 +729,31 @@ export function verify(gp: Gp, input: VerifyInput): VerifyResult {
     }
 
     // --- 4. Independence: exact 2-descent quadratic-character certificate ---
-    // (see GP_CERT above). The regulator is still computed first, but purely
-    // as an informational diagnostic (it is stored and displayed with the
-    // curve); it plays no role in the accept/reject decision.
+    // (see GP_CERT above). The regulator of the witness points is still
+    // computed first, but purely as an informational diagnostic (it is stored
+    // and displayed with the curve); it plays no role in the accept/reject
+    // decision, and is skipped when it would be expensive.
     const n = pts.length
     const prec = Math.min(250, Math.max(38, 38 + 2 * n))
     const ptsGp = '[' + pts.map((p) => `[${p[0]},${p[1]}]`).join(',') + ']'
     evalGp(gp, `\\p ${prec}`)
     evalGp(gp, `pts = ${ptsGp}`)
-    const regulator = evalGp(gp, 'matdet(ellheightmatrix(E, pts))')
+    // The points on the global minimal model, as they are returned and stored.
+    // Heights do not depend on the model, and the minimal one is the cheapest
+    // to compute them on: a model scaled by a large u has equally inflated
+    // point coordinates.
+    evalGp(gp, `ptsMin = vector(${n}, i, ellchangepoint(pts[i], EminChange));`)
+    const minPts = pts.map((_, i) => parseGpPoint(evalGp(gp, `ptsMin[${i + 1}]`)))
+    const pointBytes = JSON.stringify(minPts).length
+    let regulator: string | null = null
+    if (pointBytes <= REGULATOR_MAX_POINT_BYTES) {
+      try {
+        regulator = evalGp(gp, 'matdet(ellheightmatrix(Emin, ptsMin))')
+      } catch {
+        // Not part of the proof, so a PARI failure here (the stack overflowing,
+        // say) must not reject the submission: it is recorded without one.
+      }
+    }
 
     // The exact certificate runs on the short model F: y^2 = x^3 - 27c4 x - 54c6
     // of the (integral) global minimal model; the submitted points are
@@ -757,6 +799,13 @@ export function verify(gp: Gp, input: VerifyInput): VerifyResult {
     // Certified lower bound even on failure: point rows contribute
     // matrixRank - torsionRank dimensions beyond the torsion span.
     const exactLB = independent ? n : Math.max(0, matrixRank - torsionRank)
+    const regulatorNote =
+      regulator != null
+        ? `regulator of the witness points at ${prec} digits recorded as a diagnostic`
+        : pointBytes > REGULATOR_MAX_POINT_BYTES
+        ? `regulator of the witness points not computed (the points take ${pointBytes} bytes ` +
+          `on the minimal model; it is computed up to ${REGULATOR_MAX_POINT_BYTES})`
+        : `regulator of the witness points could not be computed`
     result.independence = {
       independent,
       rankLowerBound: exactLB,
@@ -771,8 +820,7 @@ export function verify(gp: Gp, input: VerifyInput): VerifyResult {
         ? `exact 2-descent certificate (Cremona/Brumer): quadratic-character images at ` +
           `${certPrimes.length} good primes give an F_2 matrix of rank ${matrixRank} ` +
           `(torsion rows: rank ${torsionRank}), proving the ${n} points independent modulo ` +
-          `torsion${halvings ? ` after ${halvings} halving step(s)` : ''}; ` +
-          `Neron-Tate regulator at ${prec} digits recorded as a diagnostic`
+          `torsion${halvings ? ` after ${halvings} halving step(s)` : ''}; ${regulatorNote}`
         : `exact 2-descent certificate not attained: ${exactLB} of ${n} points certified ` +
           `independent modulo torsion over ${certPrimes.length} good primes`,
     }
@@ -809,10 +857,7 @@ export function verify(gp: Gp, input: VerifyInput): VerifyResult {
       discriminant: minModel.discriminant,
       nonsingular: true,
     }
-    result.points = pts.map((p) => ({
-      point: parseGpPoint(evalGp(gp, `ellchangepoint([${p[0]},${p[1]}], EminChange)`)),
-      onCurve: true,
-    }))
+    result.points = minPts.map((point) => ({ point, onCurve: true }))
     result.ok = true
     return result
   } catch (e) {

@@ -83,6 +83,10 @@ function canonicalLink(path: string): string {
 }
 const NOINDEX = '<meta name="robots" content="noindex, follow" />'
 
+// Shown in place of the regulator of a witness whose points were too large to
+// compute it quickly (verify.REGULATOR_MAX_POINT_BYTES).
+const REGULATOR_NOT_COMPUTED = '<span class="muted">not computed (the points are too large)</span>'
+
 // `head` is extra markup for <head> (canonicalLink or NOINDEX); `description`
 // is the page's own summary for search results and link previews.
 export function layout(
@@ -1095,7 +1099,7 @@ export interface CurveRow {
   discriminant: string
   naive_height: number
   rank_lower_bound: number
-  regulator: string
+  regulator: string // of the witness points; '' when not computed
   points: string // JSON [[x,y],...]
   conductor: string | null
   bad_primes: string | null // JSON array of decimal strings
@@ -1497,7 +1501,7 @@ export function curveDetailPage(
         ${curve.faltings_height != null ? `<dt>Faltings height</dt><dd>${curve.faltings_height.toFixed(4)}${badges('faltings', 'faltings')}</dd>` : ''}
         <dt>naive height</dt><dd>${curve.naive_height.toFixed(4)}${badges('naive', 'naive')}</dd>
         ${badPrimes.length ? `<dt>primes of bad reduction</dt><dd><code class="break">${badPrimes.map(escapeHtml).join(', ')}</code></dd>` : ''}
-        <dt>regulator</dt><dd><code>${escapeHtml(curve.regulator)}</code></dd>
+        <dt>regulator of witness points</dt><dd>${curve.regulator ? `<code>${escapeHtml(curve.regulator)}</code>` : REGULATOR_NOT_COMPUTED}</dd>
         <dt>submitted by</dt><dd>${submitter}</dd>
         <dt>submitted at</dt><dd>${utcTime(curve.created_at)}</dd>
         ${historyRow}
@@ -1824,7 +1828,7 @@ export function submitResultPage(
               ? `<dt>certificate</dt><dd>quadratic characters at ${ind.certificate.primes.length} good primes (2-descent, exact)</dd>`
               : ''
           }
-          <dt>regulator</dt><dd><code>${escapeHtml(clip(ind.regulator))}</code></dd>
+          <dt>regulator of witness points</dt><dd>${ind.regulator != null ? `<code>${escapeHtml(clip(ind.regulator))}</code>` : REGULATOR_NOT_COMPUTED}</dd>
           ${result.conductor ? `<dt>conductor</dt><dd><code>${escapeHtml(clip(result.conductor, 80))}</code></dd>` : ''}
           <dt>minimal discriminant</dt><dd><code>${escapeHtml(clip(c.discriminant, 80))}</code></dd>
           ${result.faltingsHeight ? `<dt>Faltings height</dt><dd><code>${escapeHtml(clip(result.faltingsHeight))}</code></dd>` : ''}
@@ -1881,7 +1885,8 @@ export function apiDocsPage(user: User | null = null): string {
       "primes": ["7","11","17", ...], "matrixRank": 12, "torsionRank": 0,
       "halvings": 0, "torsion": "[]"
     },
-    "regulator": "...", "precisionDigits": 62,    // informational diagnostic
+    "regulator": "...", "precisionDigits": 62,    // of the witness points; informational
+                                                  // (null if they are very large)
     "method": "..."
   },
   "height": { "naiveLogHeight": "79.3286..." },
@@ -1921,8 +1926,9 @@ export function apiDocsPage(user: User | null = null): string {
       (Cremona/Brumer; torsion handled via exact torsion generators), proving
       <code>rank &ge; #points</code> in <span class="eqi">E(&#8474;)</span> modulo torsion with no
       floating-point arithmetic in the decision. The response's <code>independence.certificate</code>
-      lists the primes used and the F<sub>2</sub> matrix ranks; the N&eacute;ron&ndash;Tate regulator is
-      still reported as an informational diagnostic. On success the
+      lists the primes used and the F<sub>2</sub> matrix ranks; the N&eacute;ron&ndash;Tate regulator of
+      the witness points is still reported as an informational diagnostic (it is <code>null</code> for
+      points too large to compute it quickly). On success the
       curve is <strong>recorded on the leaderboard</strong> (subject to the entry rule below); a new curve is attributed to you, while
       improving an already-recorded curve's rank bound updates its witness points but leaves the
       original submitter's credit in place (the improvement is credited to you in the curve's

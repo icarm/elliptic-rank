@@ -309,7 +309,7 @@ interface CurveJsonRow {
   discriminant: string
   naive_height: number
   rank_lower_bound: number
-  regulator: string
+  regulator: string // of the witness points; '' when not computed
   points: string
   conductor: string | null
   bad_primes: string | null // JSON array of decimal strings
@@ -357,7 +357,9 @@ function curveJson(r: CurveJsonRow, history: CurveEvent[]) {
     conductor: r.conductor,
     bad_primes: r.bad_primes == null ? null : parse(r.bad_primes),
     discriminant: r.discriminant,
-    regulator: r.regulator,
+    // The regulator of the witness `points` (not necessarily of the curve: they
+    // need not generate E(Q)); null when the points were too large to compute it.
+    regulator: r.regulator || null,
     points: parse(r.points),
     submitter: r.submitter,
     history: historyJson(history),
