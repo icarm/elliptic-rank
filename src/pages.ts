@@ -1582,9 +1582,8 @@ export function improvePage(
               : `<a class="login-to-submit" href="/auth/github?return_to=${encodeURIComponent(here)}">Log in to submit</a>`
           }</div>
         </form>
-        <p class="muted">To submit the curve in another model, use the
-        <a href="/?from=${curve.id}#submit">main form</a>, prefilled with this curve. Commentary is
-        edited on <a href="/curve/${curve.id}#commentary">the curve's page</a>.</p>
+        <p class="muted">You may also use the <a href="/?from=${curve.id}#submit">main form</a>.
+        Commentary is edited on <a href="/curve/${curve.id}#commentary">the curve's page</a>.</p>
       </section>`
   return layout(`Add points to curve #${curve.id} — Elliptic Curve Rank Leaderboard`, inner, user, NOINDEX)
 }
