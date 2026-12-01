@@ -21,6 +21,9 @@
 // without knowing the primes of bad reduction — see `minimalC4C6`. These give both the
 // canonical Q-isomorphism key and the naive height
 // log max(|c4|^3,|c6|^2), matching the EW/LMFDB/Cremona convention.
+// (PARI finds the model by factoring gcd(c4,c6), which is nearly always easy;
+// when it is not, the curve is rejected unless the submission's primes supply
+// the factors — see `minimalModel`.)
 //
 // IMPORTANT: we never call ellglobalred or do an unbounded conductor search —
 // that factors the discriminant and is intractable for record-scale curves. The
@@ -368,11 +371,102 @@ interface MinimalModel extends Canonical {
   discriminant: string
 }
 
+// ellminimalmodel fully factors gcd(c4, c6) of the integral model — the primes
+// it has to examine — with no bound on the effort. A hard composite in that gcd
+// (a Mordell curve y^2 = x^3 + k with k a product of two large primes, a model
+// scaled by such a number, a twist by one) costs 0.5 s at 52 digits, 4.5 s at
+// 61, and over two minutes at 77: enough to run the Worker out of CPU time,
+// which kills the request with no response at all. So the gcd is examined
+// first, and the curve is rejected, with the composite named, unless what
+// bounded trial division leaves of it is prime, a prime power, or a composite
+// of at most this many digits. The largest such composite on the board has 34.
+const MIN_MODEL_MAX_COMPOSITE_DIGITS = 50
+// Nothing above this many digits is tested for primality in that examination
+// (a pseudoprimality test takes 40 ms at 500 digits, 0.26 s at 1000, and grows
+// about cubically), and at most this many of the supplied primes are.
+const MIN_MODEL_MAX_PRIME_DIGITS = 500
+const MIN_MODEL_MAX_HINT_TESTS = 16
+// A composite over the limit but of at most this many digits gets one bounded
+// attempt at splitting it (Pollard rho only), so that a factor of up to about
+// ten digits beside a large prime does not send the submitter off to factor a
+// number PARI splits at once. The attempt costs 0.8 s at 78 digits when it
+// finds nothing, and more than that beyond.
+const MIN_MODEL_MAX_RHO_DIGITS = 80
+
+// erk_minprep(E, hints, maxc, maxp, maxt, maxr): examine g = gcd(c4, c6) of PARI's integral
+// model of E (ellintegralmodel does not factor). `hints` are submitter-supplied
+// integers > 1; those that are prime and divide g are divided out of it first
+// (only the first maxt of at most maxp digits that divide g are considered).
+// Returns [1, P] when ellminimalmodel will be quick, where P lists the primes
+// of g found here (the usable hints, the large trial divisors, and a prime
+// cofactor or the prime root of one) for PARI's prime table, so that its own
+// factorization of g finds them by trial division. Returns [0, r, tested]
+// otherwise: r is the obstruction, a composite of more than maxc digits
+// (tested = 1) or a cofactor of more than maxp digits whose primality was not
+// tested (tested = 0).
+//
+// factor(g, lim) is trial division only, and its entries below lim^2 are prime.
+// factorint(r, 11) runs Pollard rho and SQUFOF only (no ECM, no MPQS) and gives
+// up, leaving composite entries, when they find nothing.
+const GP_MINPREP =
+  'erk_minprep(E, hints, maxc, maxp, maxt, maxr) = {' +
+  '  my(Ei = ellintegralmodel(E), g = abs(gcd(Ei.c4, Ei.c6)), P = List(), nt = 0, lim, f, b, r, p, q);' +
+  '  for(i = 1, #hints, p = hints[i];' +
+  '    if(nt < maxt && #digits(p) <= maxp && g % p == 0,' +
+  '      nt++; if(ispseudoprime(p), listput(P, p); g = g / p^valuation(g, p))));' +
+  '  lim = if(#digits(g) <= 1000, 10^7, 10^5);' +
+  '  f = factor(g, lim);' +
+  '  for(i = 1, #f~, b = f[i,1];' +
+  '    if(b < lim^2, if(b > 2^14, listput(P, b)); next);' +
+  '    if(#digits(b) > 6*maxp, return([0, b, 0]));' +
+  '    if(!ispower(b, , &r), r = b);' +
+  '    if(#digits(r) > maxp, return([0, r, 0]));' +
+  '    if(ispseudoprime(r), listput(P, r); next);' +
+  '    if(#digits(r) <= maxc, next);' +
+  '    if(#digits(r) > maxr, return([0, r, 1]));' +
+  '    q = factorint(r, 11);' +
+  '    for(j = 1, #q~, r = q[j,1];' +
+  '      if(ispseudoprime(r), listput(P, r); next);' +
+  '      if(#digits(r) > maxc, return([0, r, 1]))));' +
+  '  [1, Vec(P)]' +
+  '}'
+
 // Global minimal model for the curve `E` already loaded in the gp session.
 // PARI also stores the change of variables in `EminChange`; `ellchangepoint(P,
 // EminChange)` maps a point on `E` to this minimal model.
-function minimalModel(gp: Gp): MinimalModel {
-  evalGp(gp, 'Emin = ellminimalmodel(E, &EminChange);')
+//
+// `hints` (validated decimal integers > 1: the submission's primes of bad
+// reduction) may supply the prime factors of a composite in gcd(c4, c6) that is
+// too hard to factor here; see MIN_MODEL_MAX_COMPOSITE_DIGITS. Throws, naming
+// the composite, when the model cannot be minimized quickly without them. The
+// result never depends on the hints: they only tell PARI's factorization where
+// to look, and it is PARI that computes the model.
+function minimalModel(gp: Gp, hints: string[] = []): MinimalModel {
+  evalGp(gp, GP_MINPREP)
+  evalGp(
+    gp,
+    `erkMin = erk_minprep(E, [${hints.join(',')}], ` +
+      `${MIN_MODEL_MAX_COMPOSITE_DIGITS}, ${MIN_MODEL_MAX_PRIME_DIGITS}, ` +
+      `${MIN_MODEL_MAX_HINT_TESTS}, ${MIN_MODEL_MAX_RHO_DIGITS});`,
+  )
+  if (evalGp(gp, 'erkMin[1]') !== '1') {
+    const r = evalGp(gp, 'erkMin[2]')
+    throw new Error(
+      evalGp(gp, 'erkMin[3]') === '1'
+        ? `cannot determine the minimal model: gcd(c4, c6) has a ${r.length}-digit composite ` +
+          `factor ${r} that is too large to factor here. Factor it and resubmit with its ` +
+          `prime factors included in the primes of bad reduction ("primes").`
+        : `cannot determine the minimal model: gcd(c4, c6) has a ${r.length}-digit factor with ` +
+          `no small prime factor, more than the ${MIN_MODEL_MAX_PRIME_DIGITS} digits handled here.`,
+    )
+  }
+  try {
+    evalGp(gp, 'if(#erkMin[2], addprimes(erkMin[2]));')
+    evalGp(gp, 'Emin = ellminimalmodel(E, &EminChange);')
+  } finally {
+    // The prime table is global to the gp session, which outlives the request.
+    gp('my(t = addprimes()); if(#t, removeprimes(t));')
+  }
   const ainvs = parseGpAinvs(evalGp(gp, '[Emin.a1, Emin.a2, Emin.a3, Emin.a4, Emin.a6]'))
   const c4 = evalGp(gp, 'Emin.c4')
   const c6 = evalGp(gp, 'Emin.c6')
@@ -672,7 +766,7 @@ export function verify(gp: Gp, input: VerifyInput): VerifyResult {
 
     // Canonical storage/dedup model: the global minimal model, identifying the
     // Q-isomorphism class by (c4,c6).
-    const minModel = minimalModel(gp)
+    const minModel = minimalModel(gp, primes)
     result.canonical = { c4: minModel.c4, c6: minModel.c6, key: minModel.key }
 
     // Naive height log max(|c4|^3, |c6|^2) of the GLOBAL MINIMAL MODEL — the

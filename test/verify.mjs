@@ -502,3 +502,43 @@ if (!rHuge.ok || rHuge.conductor !== null || rHuge.badPrimes !== null || rHuge.c
 } else {
   console.log(`huge discriminant OK: ${rHuge.curve.discriminant.length} digits, no automatic bad primes (${hugeMs}ms)`)
 }
+
+// ellminimalmodel factors gcd(c4, c6) with no bound on the effort, so a hard
+// composite there is refused up front, with the number named, unless the
+// submission's primes supply its factors. 37a1 scaled by a 78-digit product of
+// two primes would otherwise take minutes.
+const hardP = gp('print(nextprime(10^38))')
+const hardQ = gp('print(nextprime(10^39))')
+const hardN = BigInt(hardP) * BigInt(hardQ)
+const hardCurve = { ainvs: ['0', '0', String(hardN ** 3n), String(-(hardN ** 4n)), '0'], points: [['0', '0']] }
+const rHard = verify(gp, hardCurve)
+const rHardBoth = verify(gp, { ...hardCurve, primes: [hardP, hardQ] })
+const rHardOne = verify(gp, { ...hardCurve, primes: [hardQ] })
+const rHardWrong = verify(gp, { ...hardCurve, primes: [String(hardN)] })
+const refused = (r) =>
+  !r.ok && r.errors.some((e) => e.includes('cannot determine the minimal model') && e.includes(String(hardN)))
+const minimized = (r) =>
+  r.ok && r.canonical.key === '48:-216' && r.independence.rankLowerBound === 1 &&
+  JSON.stringify(r.curve.ainvs) === '["0","0","1","-1","0"]' && r.conductor === '37'
+if (!refused(rHard) || !refused(rHardWrong)) {
+  console.error(`FAIL: hard gcd(c4,c6) should be refused by name: ${JSON.stringify([rHard.errors, rHardWrong.errors]).slice(0, 300)}`)
+  process.exitCode = 1
+} else if (!minimized(rHardBoth) || !minimized(rHardOne)) {
+  console.error(`FAIL: hard gcd(c4,c6) with its prime factors supplied: ${JSON.stringify([rHardBoth.errors, rHardOne.errors])}`)
+  process.exitCode = 1
+} else if (gp('print(#addprimes())') !== '0') {
+  console.error('FAIL: primes were left in the gp prime table')
+  process.exitCode = 1
+} else {
+  console.log('hard gcd(c4,c6) OK: refused by name without its factors, minimized with one or both')
+}
+
+// A composite over the limit with a mid-sized prime factor is split by the
+// bounded rho attempt, so it needs no help: k = (10-digit prime)(61-digit prime).
+const rMixed = verify(gp, { ainvs: ['0', String(BigInt(gp('print(nextprime(10^9))')) * BigInt(gp('print(nextprime(10^60))')))], points: [] })
+if (!rMixed.ok) {
+  console.error(`FAIL: Mordell curve with a 10-digit x 61-digit k: ${JSON.stringify(rMixed.errors).slice(0, 200)}`)
+  process.exitCode = 1
+} else {
+  console.log('mixed-size gcd(c4,c6) OK: minimized without supplied primes')
+}

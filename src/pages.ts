@@ -749,7 +749,7 @@ export function landingPage(
             }</textarea>
           </label>
           <label class="field">
-            <span>primes of bad reduction <span class="muted">&mdash; optional; equivalently, primes dividing the minimal discriminant. If given, the conductor is recorded.</span></span>
+            <span>primes of bad reduction <span class="muted">&mdash; optional; equivalently, primes dividing the minimal discriminant. If given, the conductor is recorded. (Rarely, some are needed to find the curve's minimal model; the error then says which number to factor.)</span></span>
             <input type="text" name="primes" ${user ? '' : 'disabled'} />
           </label>
           <label class="field">
@@ -1943,6 +1943,14 @@ export function apiDocsPage(user: User | null = null): string {
       with the verified prime list itself (deduplicated, sorted, extraneous good primes dropped).
       Re-submitting an existing curve with <code>primes</code> backfills the conductor even if the
       rank is unchanged.</p>
+      <p>Rarely, <code>primes</code> is required. Putting a curve in its global minimal model means
+      factoring gcd(<span class="eqi">c<sub>4</sub></span>, <span class="eqi">c<sub>6</sub></span>),
+      which is done here unless that leaves a composite of more than 50 digits &mdash; as for
+      <span class="eqi">y<sup>2</sup> = x<sup>3</sup> + k</span> with <span class="eqi">k</span> a
+      product of two large primes. The submission is then rejected with an error naming the
+      composite; factor it and resubmit with its prime factors among the <code>primes</code>. They
+      need not be the complete list of primes of bad reduction (the curve is then recorded without
+      a conductor).</p>
       <p>Optionally include <code>commentary</code>: a string recorded as the curve's initial
       commentary, attributed to you. It is applied only when the curve has no commentary yet
       &mdash; if the curve already exists and already has commentary, this field is

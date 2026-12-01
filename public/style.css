@@ -431,6 +431,8 @@ ul.bib cite {
 .result-errors {
   margin: 0.5rem 0 0 1.25rem;
   color: var(--fg);
+  /* an error can quote a number of hundreds of digits */
+  overflow-wrap: anywhere;
 }
 
 pre {
