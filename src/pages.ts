@@ -1510,8 +1510,8 @@ export function curveDetailPage(
         <h3>Witness: ${points.length ? `${points.length} independent point${points.length === 1 ? '' : 's'}` : 'no points (rank &ge; 0 needs none)'}
           ${
             user
-              ? `<a class="improve-link" href="/?from=${curve.id}#submit" title="open the submission form prefilled with this curve and its witness points">add more points &rarr;</a>`
-              : `<a class="improve-link" href="/auth/github?return_to=${encodeURIComponent(`/?from=${curve.id}#submit`)}" title="log in, then open the submission form prefilled with this curve and its witness points">log in to add more points &rarr;</a>`
+              ? `<a class="improve-link" href="/curve/${curve.id}/improve" title="submit further points on this curve, to improve its rank bound">add more points &rarr;</a>`
+              : `<a class="improve-link" href="/auth/github?return_to=${encodeURIComponent(`/curve/${curve.id}/improve`)}" title="log in, then submit further points on this curve">log in to add more points &rarr;</a>`
           }</h3>
         <ul class="point-list">
           ${pointList}
@@ -1526,6 +1526,61 @@ export function curveDetailPage(
     canonicalLink(`/curve/${curve.id}`),
     curveDescription(curve, ainvs, comment),
   )
+}
+
+// The curve an /improve page is about: its stored (global minimal) model, its
+// witness, and its rank bound (store.loadWitness).
+export interface ImproveCurve {
+  id: number
+  ainvs: string[]
+  points: [string, string][]
+  rank: number
+}
+
+// /curve/:id/improve — "add more points" on a curve page leads here. Only the
+// new points are entered: the equation is fixed and the witness on record is
+// prepended by the server, so there is no equation to mistype and no
+// commentary or primes field (a submission cannot change either for a curve
+// that has them). `error` and `entered` re-show a submission that could not be
+// parsed.
+export function improvePage(
+  curve: ImproveCurve,
+  user: User | null = null,
+  error: string | null = null,
+  entered = '',
+): string {
+  const k = curve.points.length
+  const here = `/curve/${curve.id}/improve`
+  const onRecord = k
+    ? `a witness of ${k} independent point${k === 1 ? '' : 's'}`
+    : 'no witness points'
+  const inner = `
+      <p class="page-nav"><a href="/curve/${curve.id}">&larr; curve #${curve.id}</a></p>
+      <section class="submit">
+        <h2>Add points to curve #${curve.id}</h2>
+        <div class="curve-eq eq">${weierstrassEq(curve.ainvs)}</div>
+        <p class="submit-help">This curve is on record at rank &ge; ${curve.rank}, with ${onRecord}.
+        Enter one or more further points on the equation above (the curve's global minimal model).
+        ${k ? `They are added to the ${k === 1 ? 'point' : `${k} points`} on record, and the combined set` : 'They'}
+        must be independent in <span class="eqi">E(&#8474;)</span> modulo torsion; the record improves
+        if that proves a rank above ${curve.rank}.</p>
+        ${error ? `<p class="form-error">${escapeHtml(error)}</p>` : ''}
+        <form method="post" action="${here}">
+          <label class="field">
+            <span>new points <span class="muted">&mdash; one per line, <code>x, y</code> (integers or rationals like <code>3/16</code>); bracketed forms such as <code>(x, y)</code> or a PARI vector <code>[[x, y], ...]</code> are accepted too</span></span>
+            <textarea name="points" rows="6" ${user ? 'required' : 'disabled'}>${escapeHtml(entered)}</textarea>
+          </label>
+          <div class="submit-row">${
+            user
+              ? '<button type="submit">Submit</button>'
+              : `<a class="login-to-submit" href="/auth/github?return_to=${encodeURIComponent(here)}">Log in to submit</a>`
+          }</div>
+        </form>
+        <p class="muted">To replace the witness with a different set of points, or to submit the curve
+        in another model, use the <a href="/?from=${curve.id}#submit">main form</a>, prefilled with
+        this curve. Commentary is edited on <a href="/curve/${curve.id}#commentary">the curve's page</a>.</p>
+      </section>`
+  return layout(`Add points to curve #${curve.id} — Elliptic Curve Rank Leaderboard`, inner, user, NOINDEX)
 }
 
 // An edit to commentary shown as a word diff against the version before it:
@@ -1824,6 +1879,9 @@ export function submitResultPage(
   // The commentary submitted with the curve, if any: shown back when it was
   // not recorded.
   commentary?: string,
+  // Where the submission came from, when not the landing page's form: the
+  // link back to it, and a note to show under the errors of a rejection.
+  origin: { href: string; label: string; errorNote?: string } | null = null,
 ): string {
   let inner: string
   if (result.ok && result.independence) {
@@ -1837,7 +1895,7 @@ export function submitResultPage(
     const wrote =
       submit != null && submit.status !== 'declined' && (submit.status !== 'unchanged' || !!submit.conductorRecorded)
     inner = `
-      <p class="page-nav"><a href="/">&larr; submit another</a></p>
+      <p class="page-nav">${origin ? `<a href="${origin.href}">&larr; ${origin.label}</a>` : '<a href="/">&larr; submit another</a>'}</p>
       <div class="result ${declined ? 'result-declined' : 'result-accepted'}">
         <h2>&#10003; ${wrote ? 'Accepted' : 'Verified'}: rank &ge; ${ind.rankLowerBound}</h2>
         ${declined ? leaderboardStatus(submit) + commentaryNotRecorded(submit, commentary) : ''}
@@ -1871,13 +1929,14 @@ export function submitResultPage(
         ? `<p>${offCurve} of ${result.points.length} point(s) are not on the curve.</p>`
         : ''
     inner = `
-      <p class="page-nav"><a href="/">&larr; back</a></p>
+      <p class="page-nav">${origin ? `<a href="${origin.href}">&larr; ${origin.label}</a>` : '<a href="/">&larr; back</a>'}</p>
       <div class="result result-rejected">
         <h2>&#10007; Not accepted</h2>
         <ul class="result-errors">
           ${result.errors.map((e) => `<li>${escapeHtml(e)}</li>`).join('\n          ')}
         </ul>
         ${detail}
+        ${origin?.errorNote ? `<p class="muted">${origin.errorNote}</p>` : ''}
       </div>`
   }
   return layout('Submission result', inner, user, NOINDEX)

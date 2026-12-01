@@ -517,12 +517,15 @@ function toFloat(s: string): number {
 
 // A curve's equation and stored witness, for prefilling the submission form
 // ("improve this curve"). null if there is no such curve.
-export async function loadWitness(env: Bindings, curveId: number): Promise<{ id: number; ainvs: string[]; points: [string, string][] } | null> {
-  const row = await env.DB.prepare('SELECT id, ainvs, points FROM curves WHERE id = ?')
+export async function loadWitness(
+  env: Bindings,
+  curveId: number,
+): Promise<{ id: number; ainvs: string[]; points: [string, string][]; rank: number } | null> {
+  const row = await env.DB.prepare('SELECT id, ainvs, points, rank_lower_bound FROM curves WHERE id = ?')
     .bind(curveId)
-    .first<{ id: number; ainvs: string; points: string }>()
+    .first<{ id: number; ainvs: string; points: string; rank_lower_bound: number }>()
   if (!row) return null
-  return { id: row.id, ainvs: JSON.parse(row.ainvs), points: JSON.parse(row.points) }
+  return { id: row.id, ainvs: JSON.parse(row.ainvs), points: JSON.parse(row.points), rank: row.rank_lower_bound }
 }
 
 // Curve fields needed to decide which metrics are records.
