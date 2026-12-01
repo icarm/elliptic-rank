@@ -542,3 +542,43 @@ if (!rMixed.ok) {
 } else {
   console.log('mixed-size gcd(c4,c6) OK: minimized without supplied primes')
 }
+
+// A proven dependence is reported as a relation among the SUBMITTED points. It
+// is found among the certificate's working points, which a halving replaces
+// (the first ten rank-12 points need some), so their positions alone would
+// misreport it: a copy of point 0 appended as point 10 once came back as
+// "points 0 and 3". Each reported relation is re-checked here exactly.
+gp(`Edep = ellinit([${RK12.ainvs.join(',')}]);`)
+const gpPt = (p) => `[${p[0]},${p[1]}]`
+const onCurve = (expr) => gp(`my(R = ${expr}); print(R[1]); print(R[2])`).split('\n')
+const ten = RK12.points.slice(0, 10)
+const depCases = [
+  ['a copy of point 0', ten[0], [0, 10]],
+  ['the negative of point 3', onCurve(`ellneg(Edep, ${gpPt(ten[3])})`), [3, 10]],
+  ['P0 + P1 + P2', onCurve(`elladd(Edep, elladd(Edep, ${gpPt(ten[0])}, ${gpPt(ten[1])}), ${gpPt(ten[2])})`), [0, 1, 2, 10]],
+  ['3*P2 - 2*P9', onCurve(`ellsub(Edep, ellmul(Edep, ${gpPt(ten[2])}, 3), ellmul(Edep, ${gpPt(ten[9])}, 2))`), [2, 9, 10]],
+]
+let depOk = true
+for (const [label, extra, want] of depCases) {
+  const pts = [...ten, extra]
+  const r = verify(gp, { ainvs: RK12.ainvs, points: pts })
+  const dep = r.independence?.dependence
+  const holds =
+    dep != null &&
+    gp(
+      `my(Q = [0]); ${dep.indices.map((i, k) => `Q = elladd(Edep, Q, ellmul(Edep, ${gpPt(pts[i])}, ${dep.coefficients[k]}));`).join(' ')} ` +
+        'print(#Q == 1 || ellorder(Edep, Q) > 0)',
+    ) === '1'
+  if (r.ok || !holds || JSON.stringify(dep.indices) !== JSON.stringify(want) ||
+      !r.errors.some((e) => e.includes(`point indices [${want.join(', ')}]`))) {
+    console.error(`FAIL: dependence on ten points + ${label}: ${JSON.stringify(dep)} ${JSON.stringify(r.errors)}`)
+    process.exitCode = 1
+    depOk = false
+  }
+}
+if (verify(gp, RK12).independence.dependence !== null) {
+  console.error('FAIL: an independent set should report no dependence')
+  process.exitCode = 1
+  depOk = false
+}
+if (depOk) console.log(`dependence relations OK: ${depCases.length} reported among the submitted points and re-checked exactly`)

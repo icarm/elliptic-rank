@@ -2042,7 +2042,9 @@ export function apiDocsPage(user: User | null = null): string {
       invalid (singular curve, point off curve, or not independent), <code>401</code> without a valid
       token, <code>413</code> if the request body is too large, <code>429</code> if your account is
       submitting too quickly, or <code>400</code> if the body isn't JSON. <code>independence.rankLowerBound</code> is
-      the proven bound, <code>canonical.key</code> identifies the curve up to <span class="eqi">&#8474;</span>-isomorphism, and
+      the proven bound (when the points are proven dependent, <code>independence.dependence</code>
+      gives an integer relation among them: <code>indices</code> into your points, from 0, and
+      their <code>coefficients</code>), <code>canonical.key</code> identifies the curve up to <span class="eqi">&#8474;</span>-isomorphism, and
       the <code>leaderboard</code> field reports the outcome &mdash; <code>status</code> is
       <code>"created"</code>, <code>"improved"</code> (with <code>previousRank</code>),
       <code>"unchanged"</code> (a curve's record only changes when a witness proves a strictly higher

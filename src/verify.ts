@@ -88,6 +88,11 @@ export interface IndependenceResult {
   // computed: the points exceed REGULATOR_MAX_POINT_BYTES, or PARI failed.
   regulator: string | null
   precisionDigits: number
+  // When the points were proven dependent: an integer relation among them,
+  // sum of coefficients[k] * points[indices[k]] is a torsion point (0-based
+  // indices into the submitted points, nonzero coprime coefficients as decimal
+  // strings). null otherwise.
+  dependence: { indices: number[]; coefficients: string[] } | null
   method: string
 }
 
@@ -219,10 +224,21 @@ export const REGULATOR_MAX_POINT_BYTES = 32 * 1024
 // degenerated into an exact dependence (difference or sum of two points
 // torsion), which likewise proves the submitted points dependent.
 //
+// A dependence is found among the WORKING points, which after a halving are no
+// longer the submitted ones, so their positions alone would misreport it
+// (a copy of point 0 appended to ten independent points was once reported as
+// "points 0 and 3"). The matrix C therefore tracks every working point as a
+// rational combination of the submitted points, modulo torsion: the identity
+// at first, and a halving 2R = sum_{i in c} work[i] + torsion that replaces
+// work[ri] sets row ri to half the sum of the rows of c. As ri is in c, C stays
+// invertible, so the combination of rows matching a dependence among working
+// points is a nonzero vector: a genuine relation among the submitted points.
+//
 // erk_cert returns [status, primes, rankAll, rankTors, halvings, relation]
 // with status 1 = certified independent, -1 = proven dependent (relation =
-// 1-based indices of an involved subset), 0 = inconclusive within budget
-// (never observed for honest input; a safe reject).
+// coprime integers m_1..m_n, not all 0, with sum m_i P_i torsion for the
+// submitted points P_i), 0 = inconclusive within budget (never observed for
+// honest input; a safe reject).
 const GP_CERT: string[] = [
   'erk_psi(a, p) = (1 - kronecker(a, p)) / 2;',
   // Exact division by 2 on the short model y^2 = x^3 + Ax + B: R with 2R = T,
@@ -248,9 +264,12 @@ const GP_CERT: string[] = [
     'for(j = 1, k, my(th = rs[j], a = (u - th*w2) % p); ' +
     'if(a == 0, a = (3*th^2 + A) % p); ' +
     'm[i, j] = erk_psi(a, p))); m}',
+  // A rational relation vector scaled to coprime integers, first nonzero one
+  // positive.
+  'erk_rel(v) = {my(w = v / content(v)); for(i = 1, #w, if(w[i], return(if(w[i] < 0, -w, w)))); w}',
   'erk_cert(F, pts0, maxhalve) = {' +
     'my(A = F.a4, B = F.a6, D = F.disc, n = #pts0, tor = elltors(F), ' +
-    '   tg = [], tors = [[0]], work = pts0, halved = 0, t); ' +
+    '   tg = [], tors = [[0]], work = pts0, halved = 0, C = matid(#pts0), t); ' +
     'for(i = 1, #tor[2], if(tor[2][i] % 2 == 0, tg = concat(tg, [tor[3][i]]))); ' +
     'for(i = 1, #tor[2], my(g = tor[3][i], cur = List()); ' +
     '  for(k = 0, tor[2][i] - 1, my(gk = ellmul(F, g, k)); ' +
@@ -280,7 +299,9 @@ const GP_CERT: string[] = [
     '      if(#c == 0, next); ' +
     '      my(Q = [0]); ' +
     '      for(i = 1, #c, Q = elladd(F, Q, work[c[i]])); ' +
-    '      if(#Q == 1 || ellorder(F, Q), return([-1, Vec(used), rall, rt, halved, c])); ' +
+    '      my(qv = vector(n)); ' +
+    '      for(i = 1, #c, qv += C[c[i], ]); ' +
+    '      if(#Q == 1 || ellorder(F, Q), return([-1, Vec(used), rall, rt, halved, erk_rel(qv)])); ' +
     '      my(R = 0, hit = 0); ' +
     '      for(k = 1, #tors, my(H = erk_half2(F, elladd(F, Q, tors[k]))); if(H, R = H; hit = 1; break)); ' +
     '      if(hit, ' +
@@ -294,10 +315,13 @@ const GP_CERT: string[] = [
     '          if(h > rh, rh = h; ri = c[i])); ' +
     '        if(!ri, ri = c[1]); ' +
     '        work[ri] = R; ' +
+    '        C[ri, ] = qv / 2; ' +
     '        for(i = 1, n, if(i != ri, ' +
     '          my(s = ellsub(F, work[i], R), a2 = elladd(F, work[i], R)); ' +
-    '          if(#s == 1 || #a2 == 1 || ellorder(F, s) || ellorder(F, a2), ' +
-    '            return([-1, Vec(used), rall, rt, halved, vecsort([i, ri])])))); ' +
+    '          if(#s == 1 || ellorder(F, s), ' +
+    '            return([-1, Vec(used), rall, rt, halved, erk_rel(C[i, ] - C[ri, ])])); ' +
+    '          if(#a2 == 1 || ellorder(F, a2), ' +
+    '            return([-1, Vec(used), rall, rt, halved, erk_rel(C[i, ] + C[ri, ])])))); ' +
     '        acted = 1; break)); ' +
     '    if(!acted, ' +
     '      if(p >= 10^6 || ncols >= 640, return([0, Vec(used), rall, rt, halved, []])); ' +
@@ -908,6 +932,7 @@ export function verify(gp: Gp, input: VerifyInput): VerifyResult {
         : null,
       regulator,
       precisionDigits: prec,
+      dependence: null,
       method: n === 0
         ? 'no points submitted: rank ≥ 0 needs no certificate (torsion computed exactly)'
         : independent
@@ -920,12 +945,26 @@ export function verify(gp: Gp, input: VerifyInput): VerifyResult {
     }
     if (!independent) {
       if (status === '-1') {
-        const rel = parseGpVector(evalGp(gp, 'erkRes[6]'), 'dependence relation').map(
-          (s) => Number(s) - 1,
-        )
+        // The relation among the submitted points: its nonzero terms.
+        const terms = parseGpVector(evalGp(gp, 'erkRes[6]'), 'dependence relation')
+          .map((coeff, index) => ({ coeff, index }))
+          .filter((t) => t.coeff !== '0')
+        const rel = terms.map((t) => t.index)
+        result.independence.dependence = { indices: rel, coefficients: terms.map((t) => t.coeff) }
+        // "P[0] - 2*P[3] + P[10]", given unless it would be unreadably long
+        // (coefficients can reach 2^halvings).
+        const expr = terms
+          .map((t, k) => {
+            const neg = t.coeff.startsWith('-')
+            const mag = t.coeff.replace(/^-/, '')
+            const sign = k === 0 ? (neg ? '-' : '') : neg ? ' - ' : ' + '
+            return `${sign}${mag === '1' ? '' : `${mag}*`}P[${t.index}]`
+          })
+          .join('')
         result.errors.push(
           `points are provably dependent modulo torsion (a dependence involves ` +
-            `point indices [${rel.join(', ')}]); only ${exactLB} of ${n} certified independent`,
+            `point indices [${rel.join(', ')}]${expr.length <= 300 ? `: ${expr} is a torsion point` : ''}); ` +
+            `only ${exactLB} of ${n} certified independent`,
         )
       } else {
         // Status 0: a budget ran out; nothing was proven about the points
